@@ -78,14 +78,15 @@ export function generatePartThumbnails(): Map<string, string> {
     const bundle = getPartGeometry(part.id);
     const colDef = getColorDef(part.previewColorId ?? 'red');
 
+    const emitPrimary = (part.alwaysGlow && !bundle.accents.glow_warm) || colDef.kind === 'glow';
     const primaryMat = new THREE.MeshStandardMaterial({
       color: colDef.hex,
       roughness: colDef.kind === 'metallic' ? 0.22 : colDef.kind === 'transparent' ? 0.1 : 0.25,
       metalness: colDef.kind === 'metallic' ? 0.7 : 0.04,
       transparent: colDef.kind === 'transparent',
       opacity: colDef.kind === 'transparent' ? 0.65 : 1,
-      emissive: part.alwaysGlow || colDef.kind === 'glow' ? colDef.hex : '#000000',
-      emissiveIntensity: part.alwaysGlow || colDef.kind === 'glow' ? 0.65 : 0,
+      emissive: emitPrimary ? colDef.hex : '#000000',
+      emissiveIntensity: emitPrimary ? 0.65 : 0,
     });
 
     if (bundle.primary) {

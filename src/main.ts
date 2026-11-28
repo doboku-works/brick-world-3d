@@ -8,6 +8,8 @@ import {
   getRotatedSize,
 } from './types';
 import type {
+  HouseConfig,
+  HouseRoomPreset,
   RayHit,
   Rotation,
   StampBrick,
@@ -26,7 +28,21 @@ import { WorldEnvironment } from './engine/worldEnvironment';
 import { CameraController } from './engine/cameraController';
 import { PlayController } from './engine/playController';
 import { generatePartThumbnails } from './engine/thumbnailGenerator';
+import {
+  HOUSE_ROOM_PRESETS,
+  HOUSE_SIZE_SPECS,
+  adjustOriginForResize,
+  buildHouseShellBricks,
+  buildRoomPresetFurniture,
+  clampHouseOrigin,
+  collectInteriorBrickIds,
+  collectShellBrickIds,
+  createDefaultHouseConfig,
+  getCutawayBrickIds,
+  getHouseBounds,
+} from './engine/houseManager';
 import { GameHUD } from './ui/hud';
+import type { HouseFurnitureAction, HouseTab } from './ui/hud';
 
 const CUSTOM_STAMPS_KEY = 'brick_world_3d_custom_stamps_v1';
 const MISSIONS_KEY = 'brick_world_3d_missions_v1';
@@ -71,13 +87,23 @@ class BrickWorldApp {
   private touchWasMulti = false;
   private touchContinuousActive = false;
 
-  // Custom stamps & Missions
+  // Custom stamps, My House & Missions
   private customStamps: StampDef[] = [];
   private completedMissions = new Set<string>();
   private usedExplore = false;
   private usedCar = false;
   private usedDynamite = false;
   private usedStamp = false;
+  private usedHouseCustom = false;
+
+  // My House customizer UI state
+  private houseTab: HouseTab = 'exterior';
+  private houseCutawayOpen = false;
+  private houseRelocating = false;
+  private houseFurnitureAction: HouseFurnitureAction = 'place';
+  private houseFurniturePartId = 'bed_2x3';
+  private hiddenHouseBrickIds = new Set<number>();
+  private houseRelocateTarget: { ox: number; oz: number; valid: boolean } | null = null;
 
   // Timers (performance.now based - zero Three.js deprecation warnings!)
   private lastFrameMs = 0;
@@ -150,6 +176,10 @@ class BrickWorldApp {
           y: this.playCtrl.position.y,
           z: this.playCtrl.position.z,
         },
+        houseConfig: this.world.houseConfig,
+        houseTab: this.houseTab,
+        houseCutawayOpen: this.houseCutawayOpen,
+        hiddenCount: this.hiddenHouseBrickIds.size,
       }),
     });
   }
@@ -194,12 +224,16 @@ class BrickWorldApp {
     requestAnimationFrame(() => {
       const thumbnails = generatePartThumbnails();
 
-      // Load autosave if present, else populate welcoming Starter Village!
+      // Load autosave if present, else populate welcoming Starter Village with My House!
       const loaded = this.world.loadAutosave();
       if (!loaded || this.world.getBrickCount() === 0) {
         this.world.theme = 'meadow';
         this.world.timeOfDay = 'day';
-        this.world.replaceAllWithStamps(buildStarterWorldBricks(), false);
+        this.world.replaceAllWithStamps(
+          buildStarterWorldBricks(),
+          false,
+          createDefaultHouseConfig()
+        );
       }
 
       this.env.applyTheme(this.world.theme);
@@ -229,6 +263,29 @@ class BrickWorldApp {
           this.syncHud();
         },
         onCreateCustomStamp: () => this.createCustomStampFromWorld(),
+        onHouseCreateHere: () => this.createHouseNearCamera(),
+        onHouseToggleRelocate: () => this.toggleHouseRelocate(),
+        onHouseUpdateConfig: (patch) => this.updateHouseConfig(patch),
+        onHouseApplyRoomPreset: (preset) => this.applyHouseRoomPreset(preset),
+        onHouseToggleCutaway: () => this.toggleHouseCutaway(),
+        onHouseTabChange: (tab) => this.setHouseTab(tab),
+        onHouseFurnitureActionChange: (action) => {
+          this.houseFurnitureAction = action;
+          this.houseRelocating = false;
+          this.brickRenderer.hideGhost();
+          this.brickRenderer.showHoverHighlight(null);
+          this.sound.playClick(580);
+          this.syncHud();
+        },
+        onHouseSelectFurniture: (partId) => {
+          this.houseFurniturePartId = partId;
+          this.houseFurnitureAction = 'place';
+          this.houseRelocating = false;
+          this.sound.playClick(600);
+          this.syncHud();
+        },
+        onHouseEnterPlay: () => this.enterHouseInPlayMode(),
+        onHouseFocusCamera: () => this.focusCameraOnHouse(),
         onRotate: () => this.rotateSelection(),
         onToggleContinuous: () => {
           this.continuousDraw = !this.continuousDraw;
@@ -253,19 +310,29 @@ class BrickWorldApp {
           this.syncHud();
         },
         onResetWorldStarter: () => {
+          this.houseCutawayOpen = false;
+          this.houseRelocating = false;
           this.brickRenderer.cancelSmashImmediate();
-          this.world.replaceAllWithStamps(buildStarterWorldBricks(), true);
+          this.world.replaceAllWithStamps(
+            buildStarterWorldBricks(),
+            true,
+            createDefaultHouseConfig()
+          );
           this.brickRenderer.rebuildAll(this.world.getAllBricks());
+          this.syncHouseCutaway();
           this.camCtrl.resetView();
           this.sound.playStamp(20);
-          this.hud.showToast('🏡 はじめのむらを おいたよ！');
+          this.hud.showToast('🏡 はじめのむらと マイハウスを おいたよ！');
           this.markDirty();
           this.syncHud();
         },
         onClearWorld: () => {
+          this.houseCutawayOpen = false;
+          this.houseRelocating = false;
           this.brickRenderer.cancelSmashImmediate();
           this.world.clearAll(true);
           this.brickRenderer.rebuildAll([]);
+          this.syncHouseCutaway();
           this.sound.playDelete();
           this.hud.showToast('🧹 まっさらに したよ！（↩️でもどせるよ）');
           this.markDirty();
@@ -280,10 +347,16 @@ class BrickWorldApp {
         },
         onLoadSlot: (slot) => {
           if (this.world.loadFromSlot(slot)) {
+            this.houseCutawayOpen = false;
+            this.houseRelocating = false;
             this.env.applyTheme(this.world.theme);
             this.env.applyTimeOfDay(this.world.timeOfDay);
             this.brickRenderer.setTimeOfDay(this.world.timeOfDay);
+            this.scene.environmentIntensity =
+              this.world.timeOfDay === 'night' ? 0.14 : this.world.timeOfDay === 'sunset' ? 0.3 : 0.42;
+            this.playCtrl.setNightMode(this.world.timeOfDay === 'night');
             this.brickRenderer.rebuildAll(this.world.getAllBricks());
+            this.syncHouseCutaway();
             this.sound.playStamp(16);
             this.hud.showToast(`📂「${this.world.worldName}」を よみこんだよ！`);
             this.markDirty();
@@ -373,6 +446,8 @@ class BrickWorldApp {
       this.tryEyedropHoveredBrick();
     } else if (this.tool === 'stamp') {
       this.tryPlaceCurrentStamp();
+    } else if (this.tool === 'house') {
+      this.executeHouseAction();
     } else if (this.tool === 'dynamite') {
       this.tryTriggerDynamite();
     }
@@ -513,7 +588,13 @@ class BrickWorldApp {
           } else if (this.tool === 'paint') {
             this.tryPaintHoveredBrick();
           }
-        } else if (this.tool === 'build' || this.tool === 'stamp') {
+        } else if (
+          this.tool === 'build' ||
+          this.tool === 'stamp' ||
+          (this.tool === 'house' &&
+            (this.houseRelocating ||
+              (this.houseTab === 'furniture' && this.houseFurnitureAction === 'place')))
+        ) {
           this.updateHoverAndGhost();
         }
         return;
@@ -565,8 +646,12 @@ class BrickWorldApp {
         return;
       }
 
-      // Quick right-click tap (no drag) in Build mode deletes the pointed brick!
-      if (this.tool === 'build' && e.button === 2) {
+      // Quick right-click tap (no drag) in Build / House-Furniture mode deletes the pointed brick!
+      if (
+        (this.tool === 'build' ||
+          (this.tool === 'house' && this.houseTab === 'furniture' && !this.houseRelocating)) &&
+        e.button === 2
+      ) {
         const moveDist = Math.hypot(e.clientX - this.rightDownX, e.clientY - this.rightDownY);
         if (moveDist < 4) {
           this.updatePointerNdc(e.clientX, e.clientY);
@@ -609,12 +694,14 @@ class BrickWorldApp {
 
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
         e.preventDefault();
+        if (this.tool === 'play') return;
         if (e.shiftKey) this.doRedo();
         else this.doUndo();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') {
         e.preventDefault();
+        if (this.tool === 'play') return;
         this.doRedo();
         return;
       }
@@ -635,8 +722,10 @@ class BrickWorldApp {
       } else if (e.code === 'Digit5') {
         this.setTool('stamp');
       } else if (e.code === 'Digit6') {
-        this.setTool('dynamite');
+        this.setTool('house');
       } else if (e.code === 'Digit7') {
+        this.setTool('dynamite');
+      } else if (e.code === 'Digit8') {
         this.setTool('play');
       }
     });
@@ -652,8 +741,12 @@ class BrickWorldApp {
 
     // Restore bricks neatly if leaving dynamite mode
     if (this.tool === 'dynamite' && this.brickRenderer.isSmashed()) {
-      this.brickRenderer.startMagicRewind();
-      this.sound.playRewind();
+      if (nextTool === 'house') {
+        this.brickRenderer.cancelSmashImmediate();
+      } else {
+        this.brickRenderer.startMagicRewind();
+        this.sound.playRewind();
+      }
     }
 
     // Exiting play mode -> focus builder camera right where player stood!
@@ -666,11 +759,25 @@ class BrickWorldApp {
     }
 
     this.tool = nextTool;
+    this.houseRelocating = false;
+    this.houseRelocateTarget = null;
     this.resetTouchState();
     this.brickRenderer.hideGhost();
     this.brickRenderer.showHoverHighlight(null);
 
-    if (nextTool === 'play') {
+    if (nextTool !== 'house' && this.houseCutawayOpen) {
+      this.houseCutawayOpen = false;
+      this.syncHouseCutaway();
+    }
+
+    if (nextTool === 'house') {
+      if (this.world.houseConfig) {
+        this.focusCameraOnHouse();
+        this.houseCutawayOpen = this.houseTab !== 'exterior';
+        this.syncHouseCutaway();
+      }
+      this.sound.playClick(640);
+    } else if (nextTool === 'play') {
       this.camCtrl.enabled = false;
       this.playCtrl.enter(this.camCtrl.target.x, this.camCtrl.target.z, this.playCtrl.vehicleMode);
       this.playCtrl.setNightMode(this.world.timeOfDay === 'night');
@@ -784,13 +891,20 @@ class BrickWorldApp {
     if (!this.pointerInside || this.tool === 'play') return;
 
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const hit = this.world.raycast(this.raycaster.ray.origin, this.raycaster.ray.direction);
+    const ignoreIds = this.hiddenHouseBrickIds.size > 0 ? this.hiddenHouseBrickIds : undefined;
+    const hit = this.world.raycast(
+      this.raycaster.ray.origin,
+      this.raycaster.ray.direction,
+      260,
+      ignoreIds
+    );
     this.lastHit = hit;
 
     if (!hit) {
       this.brickRenderer.hideGhost();
       this.brickRenderer.showHoverHighlight(null);
       this.lastPlacement = null;
+      this.houseRelocateTarget = null;
       return;
     }
 
@@ -807,6 +921,65 @@ class BrickWorldApp {
         this.rotation,
         p.valid
       );
+    } else if (this.tool === 'house') {
+      if (this.houseRelocating) {
+        this.brickRenderer.showHoverHighlight(null);
+        const baseCfg = this.world.houseConfig ?? createDefaultHouseConfig();
+        const spec = HOUSE_SIZE_SPECS[baseCfg.size];
+        const rawX = Math.round(hit.pointX - spec.width * 0.5);
+        const rawZ = Math.round(hit.pointZ - spec.depth * 0.5);
+        const clamped = clampHouseOrigin(rawX, rawZ, baseCfg.size);
+        const previewCfg: HouseConfig = {
+          ...baseCfg,
+          originX: clamped.originX,
+          originZ: clamped.originZ,
+        };
+        const valid = this.canPlaceHouseAt(previewCfg, this.world.houseConfig);
+        this.houseRelocateTarget = { ox: clamped.originX, oz: clamped.originZ, valid };
+        const shellBricks = buildHouseShellBricks(previewCfg).map((b) => ({
+          partId: b.partId,
+          colorId: b.colorId,
+          dx: b.x - clamped.originX,
+          dy: b.y,
+          dz: b.z - clamped.originZ,
+          rot: b.rot,
+        }));
+        this.brickRenderer.updateStampGhost(
+          `house_preview_${previewCfg.size}_${previewCfg.roofStyle}_${previewCfg.roofColor}_${previewCfg.wallColor}`,
+          shellBricks,
+          clamped.originX,
+          0,
+          clamped.originZ,
+          0,
+          valid
+        );
+      } else if (this.houseTab === 'furniture' && this.world.houseConfig) {
+        if (this.houseFurnitureAction === 'place') {
+          this.brickRenderer.showHoverHighlight(null);
+          const p = this.world.computePlacement(hit, this.houseFurniturePartId, this.rotation);
+          this.lastPlacement = p;
+          this.brickRenderer.updateSingleGhost(
+            this.houseFurniturePartId,
+            this.selectedColorId,
+            p.x,
+            p.y,
+            p.z,
+            this.rotation,
+            p.valid
+          );
+        } else {
+          this.brickRenderer.hideGhost();
+          this.lastPlacement = null;
+          const brick =
+            hit.type === 'brick' && hit.brickId ? this.world.getBrick(hit.brickId) ?? null : null;
+          const outlineColor = this.houseFurnitureAction === 'delete' ? 0xff3355 : 0x38bdf8;
+          this.brickRenderer.showHoverHighlight(brick, outlineColor);
+        }
+      } else {
+        this.brickRenderer.hideGhost();
+        this.brickRenderer.showHoverHighlight(null);
+        this.lastPlacement = null;
+      }
     } else if (this.tool === 'stamp') {
       this.brickRenderer.showHoverHighlight(null);
       const stamp = this.getCurrentStamp();
@@ -833,14 +1006,15 @@ class BrickWorldApp {
     }
   }
 
-  private tryPlaceSingleBrick() {
+  private tryPlaceSingleBrick(partIdOverride?: string) {
     if (!this.lastPlacement || !this.lastPlacement.valid) return;
     const { x, y, z } = this.lastPlacement;
     const key = `${x},${y},${z}`;
     if (key === this.lastPlacedKey) return;
 
+    const partId = partIdOverride ?? this.selectedPartId;
     const brick = this.world.addBrick(
-      this.selectedPartId,
+      partId,
       this.selectedColorId,
       x,
       y,
@@ -972,6 +1146,406 @@ class BrickWorldApp {
     this.syncHud();
   }
 
+  // ==================== My House Customizer Logic ====================
+
+  private syncHouseCutaway() {
+    if (!this.world.houseConfig) {
+      this.houseCutawayOpen = false;
+    }
+    if (this.houseCutawayOpen && this.world.houseConfig) {
+      this.hiddenHouseBrickIds = getCutawayBrickIds(this.world, this.world.houseConfig);
+      this.brickRenderer.setHiddenBricks(this.hiddenHouseBrickIds);
+      this.brickRenderer.setIndoorLightBoost(true);
+    } else {
+      this.hiddenHouseBrickIds = new Set();
+      this.brickRenderer.setHiddenBricks(this.hiddenHouseBrickIds);
+      this.brickRenderer.setIndoorLightBoost(false);
+    }
+    this.brickRenderer.syncGlowLights(
+      this.tool === 'play' ? this.playCtrl.position : this.camCtrl.target
+    );
+  }
+
+  private setHouseTab(tab: HouseTab) {
+    this.houseTab = tab;
+    this.houseRelocating = false;
+    this.houseRelocateTarget = null;
+    this.brickRenderer.hideGhost();
+    this.brickRenderer.showHoverHighlight(null);
+    if (this.world.houseConfig) {
+      this.houseCutawayOpen = tab !== 'exterior';
+      this.syncHouseCutaway();
+    }
+    this.sound.playClick(620);
+    this.syncHud();
+  }
+
+  private toggleHouseCutaway() {
+    if (!this.world.houseConfig) return;
+    this.houseCutawayOpen = !this.houseCutawayOpen;
+    this.syncHouseCutaway();
+    this.sound.playClick(this.houseCutawayOpen ? 760 : 500);
+    this.hud.showToast(
+      this.houseCutawayOpen
+        ? '👀 やねを ひらいたよ！（おへやの なかが見えるよ）'
+        : '🏠 やねを とじたよ！'
+    );
+    this.syncHud();
+  }
+
+  private focusCameraOnHouse() {
+    if (!this.world.houseConfig) return;
+    const b = getHouseBounds(this.world.houseConfig);
+    this.camCtrl.focusOn(b.centerX, b.centerZ, 26);
+  }
+
+  private toggleHouseRelocate() {
+    this.houseRelocating = !this.houseRelocating;
+    this.houseRelocateTarget = null;
+    this.brickRenderer.hideGhost();
+    this.brickRenderer.showHoverHighlight(null);
+    if (this.houseRelocating && this.houseCutawayOpen) {
+      this.houseCutawayOpen = false;
+      this.syncHouseCutaway();
+    }
+    this.sound.playClick(this.houseRelocating ? 700 : 460);
+    if (this.houseRelocating) {
+      this.hud.showToast('📍 おうちを たてたい じめんを クリックしてね！');
+    }
+    this.syncHud();
+  }
+
+  private canPlaceHouseAt(nextCfg: HouseConfig, ignoreExistingCfg: HouseConfig | null): boolean {
+    const ignoreIds = new Set<number>();
+    if (ignoreExistingCfg) {
+      for (const id of collectShellBrickIds(this.world, ignoreExistingCfg)) ignoreIds.add(id);
+      for (const id of collectInteriorBrickIds(this.world, ignoreExistingCfg)) ignoreIds.add(id);
+    }
+    const items = buildHouseShellBricks(nextCfg);
+    for (const item of items) {
+      const cells = this.world.getOccupiedCells(item.partId, item.x, item.y, item.z, item.rot);
+      for (const [cx, cy, cz] of cells) {
+        if (!this.world.isInBounds(cx, cy, cz)) return false;
+        const occupant = this.world.getCellBrickId(cx, cy, cz);
+        if (occupant !== 0 && !ignoreIds.has(occupant)) return false;
+      }
+    }
+    // Also verify the entire interior volume (y = 1..wallTopY) is free of unrelated external bricks
+    // (such as overhanging tree foliage or bridges) so relocated/new furniture never silently drops!
+    const b = getHouseBounds(nextCfg);
+    for (let y = 1; y <= b.wallTopY; y++) {
+      for (let z = b.innerMinZ; z <= b.innerMaxZ; z++) {
+        for (let x = b.innerMinX; x <= b.innerMaxX; x++) {
+          const occupant = this.world.getCellBrickId(x, y, z);
+          if (occupant !== 0 && !ignoreIds.has(occupant)) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  private createHouseNearCamera() {
+    const baseCfg = createDefaultHouseConfig();
+    const spec = HOUSE_SIZE_SPECS[baseCfg.size];
+    const desiredX = Math.round(this.camCtrl.target.x - spec.width * 0.5);
+    const desiredZ = Math.round(this.camCtrl.target.z - spec.depth * 0.5);
+
+    let chosen: { originX: number; originZ: number } | null = null;
+    for (let ring = 0; ring <= 28 && !chosen; ring += 2) {
+      const steps = ring === 0 ? 1 : Math.max(8, ring * 2);
+      for (let i = 0; i < steps; i++) {
+        const ang = (i / steps) * Math.PI * 2;
+        const clamped = clampHouseOrigin(
+          Math.round(desiredX + Math.cos(ang) * ring),
+          Math.round(desiredZ + Math.sin(ang) * ring),
+          baseCfg.size
+        );
+        const testCfg: HouseConfig = {
+          ...baseCfg,
+          originX: clamped.originX,
+          originZ: clamped.originZ,
+        };
+        if (this.canPlaceHouseAt(testCfg, null)) {
+          chosen = clamped;
+          break;
+        }
+      }
+    }
+
+    if (!chosen) {
+      this.sound.playClick(240);
+      this.hud.showToast('まわりが いっぱいみたい！「📍 すきなばしょに たてる」で ひろい場所をえらんでね');
+      return;
+    }
+
+    this.relocateOrCreateHouseAt(chosen.originX, chosen.originZ);
+  }
+
+  private relocateOrCreateHouseAt(originX: number, originZ: number) {
+    const oldCfg = this.world.houseConfig;
+    const base = oldCfg ?? createDefaultHouseConfig();
+    const clamped = clampHouseOrigin(originX, originZ, base.size);
+    const nextCfg: HouseConfig = {
+      ...base,
+      originX: clamped.originX,
+      originZ: clamped.originZ,
+    };
+
+    if (!this.canPlaceHouseAt(nextCfg, oldCfg)) {
+      this.sound.playClick(240);
+      this.hud.showToast('ここには ほかのブロックが あるみたい！ひろいばしょに たててね');
+      return;
+    }
+
+    const removeIds: number[] = [];
+    const addItems = buildHouseShellBricks(nextCfg);
+
+    if (oldCfg) {
+      const shellIds = collectShellBrickIds(this.world, oldCfg);
+      const interiorIds = collectInteriorBrickIds(this.world, oldCfg);
+      const dx = nextCfg.originX - oldCfg.originX;
+      const dz = nextCfg.originZ - oldCfg.originZ;
+      for (const id of shellIds) removeIds.push(id);
+      for (const id of interiorIds) {
+        removeIds.push(id);
+        const b = this.world.getBrick(id);
+        if (b) {
+          addItems.push({
+            partId: b.partId,
+            colorId: b.colorId,
+            x: b.x + dx,
+            y: b.y,
+            z: b.z + dz,
+            rot: b.rot,
+          });
+        }
+      }
+    } else {
+      // Brand new My House comes furnished with a cozy living room!
+      addItems.push(...buildRoomPresetFurniture(nextCfg, 'living'));
+    }
+
+    const diff = this.world.applyBatchDiff(removeIds, addItems, true, nextCfg);
+    for (const b of diff.removed) this.brickRenderer.removeBrick(b.id, false);
+    for (const b of diff.added) this.brickRenderer.addBrick(b, false);
+
+    this.houseRelocating = false;
+    this.houseRelocateTarget = null;
+    this.brickRenderer.hideGhost();
+    this.syncHouseCutaway();
+    this.focusCameraOnHouse();
+
+    const bounds = getHouseBounds(nextCfg);
+    this.brickRenderer.spawnParticles(
+      new THREE.Vector3(bounds.centerX, 2.5, bounds.centerZ),
+      '#38BDF8',
+      16
+    );
+    this.sound.playStamp(20);
+    this.usedHouseCustom = true;
+    this.hud.showToast(oldCfg ? '🏡 おうちを ひっこしたよ！' : '🏡 マイハウスが かんせいしたよ！');
+    this.markDirty();
+    this.checkMissions();
+    this.syncHud();
+  }
+
+  private updateHouseConfig(patch: Partial<HouseConfig>) {
+    const oldCfg = this.world.houseConfig;
+    if (!oldCfg) return;
+
+    let nextOriginX = oldCfg.originX;
+    let nextOriginZ = oldCfg.originZ;
+    const nextSize = patch.size ?? oldCfg.size;
+    if (patch.size && patch.size !== oldCfg.size) {
+      const adj = adjustOriginForResize(oldCfg, patch.size);
+      nextOriginX = adj.originX;
+      nextOriginZ = adj.originZ;
+    }
+
+    const nextCfg: HouseConfig = {
+      ...oldCfg,
+      ...patch,
+      size: nextSize,
+      originX: nextOriginX,
+      originZ: nextOriginZ,
+    };
+
+    // Skip no-op clicks so re-tapping the already-active style/color doesn't pollute Undo history
+    const unchanged =
+      nextCfg.originX === oldCfg.originX &&
+      nextCfg.originZ === oldCfg.originZ &&
+      nextCfg.rot === oldCfg.rot &&
+      nextCfg.size === oldCfg.size &&
+      nextCfg.roofStyle === oldCfg.roofStyle &&
+      nextCfg.roofColor === oldCfg.roofColor &&
+      nextCfg.wallColor === oldCfg.wallColor &&
+      nextCfg.trimColor === oldCfg.trimColor &&
+      nextCfg.doorColor === oldCfg.doorColor &&
+      nextCfg.floorStyle === oldCfg.floorStyle &&
+      nextCfg.innerWallColor === oldCfg.innerWallColor &&
+      nextCfg.hasYard === oldCfg.hasYard;
+    if (unchanged) return;
+
+    const oldShellIds = collectShellBrickIds(this.world, oldCfg);
+    const oldInteriorIds = collectInteriorBrickIds(this.world, oldCfg);
+    const oldInteriorSet = new Set<number>(oldInteriorIds);
+    const nextBounds = getHouseBounds(nextCfg);
+
+    // If shrinking, safely clear any interior furniture that would collide with the new smaller walls/roof
+    const removeIds: number[] = [...oldShellIds];
+    const removeSet = new Set<number>(removeIds);
+    for (const id of oldInteriorIds) {
+      const b = this.world.getBrick(id);
+      if (!b) continue;
+      const def = getPartDef(b.partId);
+      const [rx, ry, rz] = getRotatedSize(def.sx, def.sy, def.sz, b.rot);
+      const fitsInside =
+        b.x >= nextBounds.innerMinX &&
+        b.x + rx - 1 <= nextBounds.innerMaxX &&
+        b.z >= nextBounds.innerMinZ &&
+        b.z + rz - 1 <= nextBounds.innerMaxZ &&
+        b.y >= 1 &&
+        b.y + ry <= nextBounds.roofStartY;
+      if (!fitsInside) {
+        removeIds.push(id);
+        removeSet.add(id);
+      }
+    }
+
+    // Verify new shell AND expanded interior space don't collide with unrelated external builds
+    const newShell = buildHouseShellBricks(nextCfg);
+    for (const item of newShell) {
+      const cells = this.world.getOccupiedCells(item.partId, item.x, item.y, item.z, item.rot);
+      for (const [cx, cy, cz] of cells) {
+        if (!this.world.isInBounds(cx, cy, cz)) {
+          this.sound.playClick(240);
+          this.hud.showToast('はしっこに ちかすぎて おおきくできないよ！「📍 ひっこす」してみてね');
+          return;
+        }
+        const occ = this.world.getCellBrickId(cx, cy, cz);
+        if (occ !== 0 && !removeSet.has(occ)) {
+          this.sound.playClick(240);
+          this.hud.showToast('となりに ほかのブロックが あるよ！すこし あけてから ためしてね');
+          return;
+        }
+      }
+    }
+    if (nextCfg.size !== oldCfg.size) {
+      for (let y = 1; y <= nextBounds.wallTopY; y++) {
+        for (let z = nextBounds.innerMinZ; z <= nextBounds.innerMaxZ; z++) {
+          for (let x = nextBounds.innerMinX; x <= nextBounds.innerMaxX; x++) {
+            const occ = this.world.getCellBrickId(x, y, z);
+            if (occ !== 0 && !removeSet.has(occ) && !oldInteriorSet.has(occ)) {
+              this.sound.playClick(240);
+              this.hud.showToast('となりに ほかのブロックが あるよ！すこし あけてから ためしてね');
+              return;
+            }
+          }
+        }
+      }
+    }
+
+    const diff = this.world.applyBatchDiff(removeIds, newShell, true, nextCfg);
+    for (const b of diff.removed) this.brickRenderer.removeBrick(b.id, false);
+    for (const b of diff.added) this.brickRenderer.addBrick(b, false);
+
+    this.syncHouseCutaway();
+    this.brickRenderer.spawnParticles(
+      new THREE.Vector3(nextBounds.centerX, 2.8, nextBounds.centerZ),
+      '#2DD4BF',
+      12
+    );
+    this.sound.playPaint();
+    this.usedHouseCustom = true;
+    this.markDirty();
+    this.checkMissions();
+    this.syncHud();
+  }
+
+  private applyHouseRoomPreset(preset: HouseRoomPreset) {
+    const cfg = this.world.houseConfig;
+    if (!cfg) return;
+
+    const oldInteriorIds = collectInteriorBrickIds(this.world, cfg);
+    const newFurniture = buildRoomPresetFurniture(cfg, preset);
+    const diff = this.world.applyBatchDiff(oldInteriorIds, newFurniture, true, cfg);
+    for (const b of diff.removed) this.brickRenderer.removeBrick(b.id, false);
+    for (const b of diff.added) this.brickRenderer.addBrick(b, true);
+
+    if (!this.houseCutawayOpen) {
+      this.houseCutawayOpen = true;
+    }
+    this.syncHouseCutaway();
+
+    const presetInfo = HOUSE_ROOM_PRESETS.find((p) => p.id === preset);
+    this.sound.playStamp(Math.max(8, diff.added.length));
+    this.usedHouseCustom = true;
+    this.hud.showToast(
+      preset === 'none'
+        ? '✨ おへやを すっきり かたづけたよ！'
+        : `${presetInfo?.emoji ?? '🛋️'}「${presetInfo?.label ?? ''}」に もようがえしたよ！`
+    );
+    this.markDirty();
+    this.checkMissions();
+    this.syncHud();
+  }
+
+  private executeHouseAction() {
+    if (this.houseRelocating) {
+      if (this.houseRelocateTarget) {
+        this.relocateOrCreateHouseAt(this.houseRelocateTarget.ox, this.houseRelocateTarget.oz);
+      }
+      return;
+    }
+    if (this.houseTab === 'furniture' && this.world.houseConfig) {
+      if (this.houseFurnitureAction === 'place') {
+        this.tryPlaceSingleBrick(this.houseFurniturePartId);
+      } else if (this.houseFurnitureAction === 'paint') {
+        this.tryPaintHoveredBrick();
+      } else if (this.houseFurnitureAction === 'delete') {
+        this.tryDeleteHoveredBrick();
+      }
+    }
+  }
+
+  private enterHouseInPlayMode() {
+    const cfg = this.world.houseConfig;
+    if (!cfg) return;
+
+    // Close cutaway roof so walking through the front door feels cozy & immersive!
+    this.houseCutawayOpen = false;
+    this.houseRelocating = false;
+    this.syncHouseCutaway();
+
+    if (this.brickRenderer.isSmashed()) {
+      this.brickRenderer.cancelSmashImmediate();
+    }
+
+    this.tool = 'play';
+    this.resetTouchState();
+    this.brickRenderer.hideGhost();
+    this.brickRenderer.showHoverHighlight(null);
+    this.camCtrl.enabled = false;
+
+    const bounds = getHouseBounds(cfg);
+    // Spawn right outside the front porch facing directly North (-Z) through the passable door!
+    this.playCtrl.enterAt(
+      bounds.doorOutsideX,
+      bounds.doorOutsideZ,
+      Math.PI,
+      0,
+      0.2,
+      'walk',
+      'third'
+    );
+    this.playCtrl.setNightMode(this.world.timeOfDay === 'night');
+    this.usedExplore = true;
+    this.sound.playJump();
+    this.hud.showToast('🚪 そのまま まえに すすむと ドアから おへやに はいれるよ！');
+    this.checkMissions();
+    this.syncHud();
+  }
+
   private doUndo() {
     if (this.brickRenderer.isSmashed()) {
       this.brickRenderer.startMagicRewind();
@@ -983,17 +1557,26 @@ class BrickWorldApp {
     for (const b of diff.removed) this.brickRenderer.removeBrick(b.id, false);
     for (const b of diff.added) this.brickRenderer.addBrick(b, false);
     for (const b of diff.recolored) this.brickRenderer.updateBrickColor(b);
+    this.brickRenderer.showHoverHighlight(null);
+    this.syncHouseCutaway();
     this.sound.playClick(420);
     this.markDirty();
     this.syncHud();
   }
 
   private doRedo() {
+    if (this.brickRenderer.isSmashed()) {
+      this.brickRenderer.startMagicRewind();
+      this.sound.playRewind();
+      return;
+    }
     const diff = this.world.redo();
     if (!diff) return;
     for (const b of diff.removed) this.brickRenderer.removeBrick(b.id, false);
     for (const b of diff.added) this.brickRenderer.addBrick(b, false);
     for (const b of diff.recolored) this.brickRenderer.updateBrickColor(b);
+    this.brickRenderer.showHoverHighlight(null);
+    this.syncHouseCutaway();
     this.sound.playClick(620);
     this.markDirty();
     this.syncHud();
@@ -1007,6 +1590,7 @@ class BrickWorldApp {
       usedCar: this.usedCar,
       usedDynamite: this.usedDynamite,
       usedStamp: this.usedStamp,
+      usedHouseCustom: this.usedHouseCustom,
     };
     let newlyDone = false;
     for (const m of MISSIONS) {
@@ -1062,10 +1646,16 @@ class BrickWorldApp {
       try {
         const parsed = JSON.parse(String(reader.result));
         if (this.world.importSaveData(parsed)) {
+          this.houseCutawayOpen = false;
+          this.houseRelocating = false;
           this.env.applyTheme(this.world.theme);
           this.env.applyTimeOfDay(this.world.timeOfDay);
           this.brickRenderer.setTimeOfDay(this.world.timeOfDay);
+          this.scene.environmentIntensity =
+            this.world.timeOfDay === 'night' ? 0.14 : this.world.timeOfDay === 'sunset' ? 0.3 : 0.42;
+          this.playCtrl.setNightMode(this.world.timeOfDay === 'night');
           this.brickRenderer.rebuildAll(this.world.getAllBricks());
+          this.syncHouseCutaway();
           this.sound.playFanfare();
           this.hud.showToast(`📂「${this.world.worldName}」を ひらいたよ！`);
           this.markDirty();
@@ -1110,6 +1700,12 @@ class BrickWorldApp {
       isSmashed: this.brickRenderer.isSmashed(),
       customStamps: this.customStamps,
       completedMissionCount: this.completedMissions.size,
+      houseConfig: this.world.houseConfig,
+      houseTab: this.houseTab,
+      houseCutawayOpen: this.houseCutawayOpen,
+      houseRelocating: this.houseRelocating,
+      houseFurnitureAction: this.houseFurnitureAction,
+      houseFurniturePartId: this.houseFurniturePartId,
     });
   }
 
@@ -1129,11 +1725,21 @@ class BrickWorldApp {
     this.brickRenderer.update(dt);
     this.renderer.render(this.scene, this.camera);
 
-    // Periodic lightweight minimap & dynamic night light refresh
+    // Periodic lightweight minimap & dynamic night/indoor light refresh
     this.minimapTimer += dt;
     if (this.minimapTimer >= 0.22) {
       this.minimapTimer = 0;
       this.refreshMinimap();
+      if (this.tool === 'play' && this.world.houseConfig) {
+        const b = getHouseBounds(this.world.houseConfig);
+        const px = this.playCtrl.position.x;
+        const pz = this.playCtrl.position.z;
+        const isInside =
+          px >= b.minX - 0.5 && px <= b.maxX + 1.5 && pz >= b.minZ - 0.5 && pz <= b.maxZ + 1.5;
+        this.brickRenderer.setIndoorLightBoost(isInside);
+      } else {
+        this.brickRenderer.setIndoorLightBoost(this.houseCutawayOpen);
+      }
       this.brickRenderer.syncGlowLights(
         this.tool === 'play' ? this.playCtrl.position : this.camCtrl.target
       );

@@ -177,8 +177,8 @@ body,
 .brand-pill {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
+  gap: 5px;
+  padding: 4px 8px;
   background: linear-gradient(135deg, #ef4444, #f97316);
   color: #fff;
   border-radius: var(--radius-xl);
@@ -188,16 +188,16 @@ body,
 
 .brand-title {
   font-weight: 900;
-  font-size: 13.5px;
+  font-size: 12.5px;
   letter-spacing: 0.01em;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
 }
 
 .brick-counter {
   background: rgba(255, 255, 255, 0.26);
-  padding: 2px 7px;
+  padding: 2px 6px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
 }
 
@@ -209,14 +209,14 @@ body,
   color: var(--text-main);
   font-family: inherit;
   font-weight: 800;
-  font-size: 11.5px;
-  padding: 5px 7.5px;
+  font-size: 11px;
+  padding: 4.5px 6px;
   border-radius: 12px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3.5px;
+  gap: 3px;
   transition: transform 0.1s ease, background 0.15s ease, box-shadow 0.15s ease;
   box-shadow: 0 2px 0 rgba(15, 23, 42, 0.12);
   white-space: nowrap;
@@ -264,6 +264,24 @@ body,
   background: linear-gradient(180deg, #f97316, #ea580c);
   border-color: #fed7aa;
   box-shadow: 0 3px 0 #c2410c;
+}
+
+.btn-house {
+  background: linear-gradient(180deg, #14b8a6, #0d9488);
+  color: #ffffff;
+  border-color: #99f6e4;
+  box-shadow: 0 3px 0 #0f766e;
+}
+
+.btn-house:hover:not(:disabled) {
+  background: linear-gradient(180deg, #2dd4bf, #0d9488);
+}
+
+.btn-house.active {
+  background: linear-gradient(180deg, #0ea5e9, #0284c7);
+  color: #ffffff;
+  border-color: #bae6fd;
+  box-shadow: 0 3px 0 #0369a1;
 }
 
 .btn-danger.active,
@@ -548,6 +566,148 @@ body,
   font-size: 12px;
   color: var(--text-sub);
   font-weight: 700;
+}
+
+/* ==================== My House Customizer Dock ==================== */
+.house-dock-panel {
+  padding: 8px 11px;
+}
+
+.house-header-row {
+  margin-bottom: 6px;
+}
+
+.house-tabs .house-tab.active {
+  background: linear-gradient(180deg, #14b8a6, #0d9488);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(13, 148, 136, 0.35);
+}
+
+.house-header-actions {
+  flex-shrink: 0;
+}
+
+.house-controls-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.house-option-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 2px 3px;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+
+.house-color-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 5px;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+
+.house-option-row::-webkit-scrollbar,
+.house-color-row::-webkit-scrollbar {
+  height: 5px;
+}
+
+.house-row-label {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 900;
+  color: #0f766e;
+  background: #ccfbf1;
+  padding: 3px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.house-row-sep {
+  flex: 0 0 1px;
+  height: 20px;
+  background: rgba(15, 23, 42, 0.14);
+  margin: 0 3px;
+}
+
+.house-chip {
+  flex: 0 0 auto;
+  appearance: none;
+  border: 2px solid #e2e8f0;
+  background: #ffffff;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.1s ease, background 0.12s ease, border-color 0.12s ease;
+  touch-action: manipulation;
+}
+
+.house-chip:hover {
+  border-color: #14b8a6;
+  background: #f0fdfa;
+}
+
+.house-chip.active {
+  background: linear-gradient(180deg, #14b8a6, #0d9488);
+  color: #ffffff;
+  border-color: #99f6e4;
+  box-shadow: 0 2px 6px rgba(13, 148, 136, 0.3);
+}
+
+.house-chip.active-warn {
+  background: linear-gradient(180deg, #f59e0b, #d97706);
+  color: #ffffff;
+  border-color: #fde68a;
+  box-shadow: 0 2px 6px rgba(217, 119, 6, 0.35);
+}
+
+.house-preset-chip:hover {
+  background: #eff6ff;
+  border-color: #3b82f6;
+}
+
+.house-swatch-group {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 2px;
+  border-right: 1px solid rgba(15, 23, 42, 0.1);
+}
+
+.house-swatch-group:last-child {
+  border-right: none;
+}
+
+.house-mini-swatch {
+  width: 22px;
+  height: 22px;
+}
+
+.house-furn-bar {
+  gap: 5px;
+}
+
+.house-furn-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-right: 6px;
+  border-right: 1.5px solid rgba(15, 23, 42, 0.12);
 }
 
 /* ==================== Right Corner: Minimap & Camera Controls ==================== */
@@ -1125,8 +1285,19 @@ body,
 
   .category-tabs::-webkit-scrollbar,
   .color-bar::-webkit-scrollbar,
-  .parts-strip::-webkit-scrollbar {
+  .parts-strip::-webkit-scrollbar,
+  .house-option-row::-webkit-scrollbar,
+  .house-color-row::-webkit-scrollbar {
     display: none;
+  }
+
+  .house-header-actions {
+    gap: 4px;
+  }
+
+  .house-header-actions .btn-small {
+    padding: 4px 7px;
+    font-size: 11px;
   }
 
   .cat-tab {
@@ -1141,7 +1312,9 @@ body,
   }
 
   .color-bar,
-  .parts-strip {
+  .parts-strip,
+  .house-option-row,
+  .house-color-row {
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
   }
@@ -1303,6 +1476,20 @@ body,
   .stamp-header-row {
     flex-wrap: wrap;
     gap: 4px;
+  }
+
+  .house-header-row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .house-tabs {
+    flex: 1 1 100%;
+  }
+
+  .house-header-actions {
+    width: 100%;
+    justify-content: flex-end;
   }
 
   .play-banner-actions,
@@ -1645,5 +1832,68 @@ body,
     border-radius: 18px;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
+  }
+
+  .house-dock-panel {
+    padding: 4px 6px;
+  }
+
+  .house-controls-body {
+    gap: 3px;
+  }
+
+  .house-option-row {
+    padding: 1px 1px 1px;
+    gap: 4px;
+  }
+
+  .house-color-row {
+    padding: 4px 4px;
+    gap: 4px;
+  }
+
+  .house-chip {
+    padding: 2px 7px;
+    font-size: 10.5px;
+  }
+
+  .house-row-label {
+    font-size: 10px;
+    padding: 2px 6px;
+  }
+
+  .house-mini-swatch {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+/* Safe-area support for modern notched mobile screens (adds inset without shrinking compact bars) */
+@supports (padding: env(safe-area-inset-top)) {
+  .top-area {
+    padding-top: env(safe-area-inset-top);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+  .bottom-dock {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  @media (max-width: 960px) {
+    .right-corner {
+      top: calc(96px + env(safe-area-inset-top));
+      right: calc(8px + env(safe-area-inset-right));
+    }
+  }
+  @media (max-width: 768px) {
+    .right-corner {
+      top: calc(100px + env(safe-area-inset-top));
+      right: calc(8px + env(safe-area-inset-right));
+    }
+  }
+  @media (max-height: 520px) {
+    .right-corner {
+      top: calc(52px + env(safe-area-inset-top));
+      right: calc(8px + env(safe-area-inset-right));
+    }
   }
 }

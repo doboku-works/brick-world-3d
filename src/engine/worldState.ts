@@ -8,6 +8,10 @@ import {
 } from '../types';
 import type {
   BrickData,
+  HouseConfig,
+  HouseFloorStyle,
+  HouseRoofStyle,
+  HouseSize,
   RayHit,
   Rotation,
   StampBrick,
@@ -22,7 +26,20 @@ type HistoryEntry =
   | { type: 'add'; bricks: BrickData[] }
   | { type: 'remove'; bricks: BrickData[] }
   | { type: 'recolor'; id: number; prevColor: string; nextColor: string }
-  | { type: 'replaceAll'; prev: BrickData[]; next: BrickData[] };
+  | {
+      type: 'batch';
+      removed: BrickData[];
+      added: BrickData[];
+      prevHouse?: HouseConfig | null;
+      nextHouse?: HouseConfig | null;
+    }
+  | {
+      type: 'replaceAll';
+      prev: BrickData[];
+      next: BrickData[];
+      prevHouse?: HouseConfig | null;
+      nextHouse?: HouseConfig | null;
+    };
 
 const SLICE_SIZE = WORLD_SIZE * WORLD_SIZE;
 const MAX_HISTORY = 150;
@@ -49,6 +66,7 @@ export class WorldState {
   public theme: WorldTheme = 'meadow';
   public timeOfDay: TimeOfDay = 'day';
   public worldName = 'マイブロックワールド';
+  public houseConfig: HouseConfig | null = null;
 
   private cellIndex(x: number, y: number, z: number): number {
     return x + z * WORLD_SIZE + y * SLICE_SIZE;
@@ -250,19 +268,87 @@ export class WorldState {
     return brick;
   }
 
+  public applyBatchDiff(
+    removeIds: number[],
+    addItems: Array<{
+      partId: string;
+      colorId: string;
+      x: number;
+      y: number;
+      z: number;
+      rot: Rotation;
+    }>,
+    recordHistory = true,
+    nextHouse?: HouseConfig | null
+  ): { removed: BrickData[]; added: BrickData[] } {
+    const removed: BrickData[] = [];
+    const seenRemove = new Set<number>();
+    for (const id of removeIds) {
+      if (seenRemove.has(id)) continue;
+      seenRemove.add(id);
+      const brick = this.bricks.get(id);
+      if (!brick) continue;
+      this.eraseBrickInternal(brick);
+      removed.push(brick);
+    }
+
+    const added: BrickData[] = [];
+    for (const item of addItems) {
+      if (!PART_MAP.has(item.partId)) continue;
+      const colorId = COLOR_MAP.has(item.colorId) ? item.colorId : 'red';
+      if (!this.canPlace(item.partId, item.x, item.y, item.z, item.rot)) continue;
+      const brick: BrickData = {
+        id: this.nextId++,
+        partId: item.partId,
+        colorId,
+        x: item.x,
+        y: item.y,
+        z: item.z,
+        rot: item.rot,
+      };
+      this.writeBrickInternal(brick);
+      added.push(brick);
+    }
+
+    let prevHouse: HouseConfig | null | undefined;
+    let clonedNextHouse: HouseConfig | null | undefined;
+    if (nextHouse !== undefined) {
+      prevHouse = this.houseConfig ? { ...this.houseConfig } : null;
+      clonedNextHouse = nextHouse ? { ...nextHouse } : null;
+      this.houseConfig = clonedNextHouse ? { ...clonedNextHouse } : null;
+    }
+
+    if (recordHistory && (removed.length > 0 || added.length > 0 || nextHouse !== undefined)) {
+      const entry: HistoryEntry =
+        nextHouse !== undefined
+          ? { type: 'batch', removed, added, prevHouse, nextHouse: clonedNextHouse }
+          : { type: 'batch', removed, added };
+      this.pushHistory(entry);
+    }
+
+    return { removed, added };
+  }
+
   public clearAll(recordHistory = true): BrickData[] {
     const prev = this.getAllBricks();
-    if (prev.length === 0) return [];
+    const prevHouse = this.houseConfig ? { ...this.houseConfig } : null;
+    if (prev.length === 0 && prevHouse === null) return [];
     this.grid.fill(0);
     this.bricks.clear();
+    this.houseConfig = null;
     if (recordHistory) {
-      this.pushHistory({ type: 'replaceAll', prev, next: [] });
+      this.pushHistory({ type: 'replaceAll', prev, next: [], prevHouse, nextHouse: null });
     }
     return prev;
   }
 
-  public replaceAllWithStamps(stampBricks: StampBrick[], recordHistory = false): BrickData[] {
+  public replaceAllWithStamps(
+    stampBricks: StampBrick[],
+    recordHistory = false,
+    nextHouse?: HouseConfig | null
+  ): BrickData[] {
     const prev = this.getAllBricks();
+    const prevHouse = this.houseConfig ? { ...this.houseConfig } : null;
     this.grid.fill(0);
     this.bricks.clear();
     const added: BrickData[] = [];
@@ -282,8 +368,17 @@ export class WorldState {
       this.writeBrickInternal(brick);
       added.push(brick);
     }
+    let clonedNextHouse: HouseConfig | null | undefined;
+    if (nextHouse !== undefined) {
+      clonedNextHouse = nextHouse ? { ...nextHouse } : null;
+      this.houseConfig = clonedNextHouse ? { ...clonedNextHouse } : null;
+    }
     if (recordHistory) {
-      this.pushHistory({ type: 'replaceAll', prev, next: added });
+      const entry: HistoryEntry =
+        nextHouse !== undefined
+          ? { type: 'replaceAll', prev, next: added, prevHouse, nextHouse: clonedNextHouse }
+          : { type: 'replaceAll', prev, next: added };
+      this.pushHistory(entry);
     }
     return added;
   }
@@ -315,6 +410,20 @@ export class WorldState {
         b.colorId = entry.prevColor;
         recolored.push(b);
       }
+    } else if (entry.type === 'batch') {
+      for (const b of entry.added) {
+        if (this.bricks.has(b.id)) {
+          this.eraseBrickInternal(b);
+          removed.push(b);
+        }
+      }
+      for (const b of entry.removed) {
+        this.writeBrickInternal(b);
+        added.push(b);
+      }
+      if (entry.prevHouse !== undefined) {
+        this.houseConfig = entry.prevHouse ? { ...entry.prevHouse } : null;
+      }
     } else if (entry.type === 'replaceAll') {
       for (const b of this.getAllBricks()) removed.push(b);
       this.grid.fill(0);
@@ -322,6 +431,9 @@ export class WorldState {
       for (const b of entry.prev) {
         this.writeBrickInternal(b);
         added.push(b);
+      }
+      if (entry.prevHouse !== undefined) {
+        this.houseConfig = entry.prevHouse ? { ...entry.prevHouse } : null;
       }
     }
     return { added, removed, recolored };
@@ -354,6 +466,20 @@ export class WorldState {
         b.colorId = entry.nextColor;
         recolored.push(b);
       }
+    } else if (entry.type === 'batch') {
+      for (const b of entry.removed) {
+        if (this.bricks.has(b.id)) {
+          this.eraseBrickInternal(b);
+          removed.push(b);
+        }
+      }
+      for (const b of entry.added) {
+        this.writeBrickInternal(b);
+        added.push(b);
+      }
+      if (entry.nextHouse !== undefined) {
+        this.houseConfig = entry.nextHouse ? { ...entry.nextHouse } : null;
+      }
     } else if (entry.type === 'replaceAll') {
       for (const b of this.getAllBricks()) removed.push(b);
       this.grid.fill(0);
@@ -361,6 +487,9 @@ export class WorldState {
       for (const b of entry.next) {
         this.writeBrickInternal(b);
         added.push(b);
+      }
+      if (entry.nextHouse !== undefined) {
+        this.houseConfig = entry.nextHouse ? { ...entry.nextHouse } : null;
       }
     }
     return { added, removed, recolored };
@@ -370,7 +499,12 @@ export class WorldState {
    * Ultra-fast 3D DDA voxel raycast against all placed bricks + ground plane y=0.
    * Runs in O(distance) ~0.03ms regardless of whether there are 10 or 50,000 bricks!
    */
-  public raycast(origin: THREE.Vector3, dir: THREE.Vector3, maxDist = 260): RayHit | null {
+  public raycast(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    maxDist = 260,
+    ignoreBrickIds?: ReadonlySet<number>
+  ): RayHit | null {
     const worldMaxY = MAX_HEIGHT * PLATE_HEIGHT;
 
     // 1) Intersect ray with world bounding box [0..WORLD_SIZE] x [0..worldMaxY] x [0..WORLD_SIZE]
@@ -460,7 +594,7 @@ export class WorldState {
 
     // Check starting cell if already inside
     const startId = this.getCellBrickId(ix, iy, iz);
-    if (startId !== 0) {
+    if (startId !== 0 && !(ignoreBrickIds && ignoreBrickIds.has(startId))) {
       const px = origin.x + dir.x * startT;
       const py = origin.y + dir.y * startT;
       const pz = origin.z + dir.z * startT;
@@ -528,7 +662,7 @@ export class WorldState {
       }
 
       const brickId = this.grid[this.cellIndex(ix, iy, iz)];
-      if (brickId !== 0) {
+      if (brickId !== 0 && !(ignoreBrickIds && ignoreBrickIds.has(brickId))) {
         return {
           type: 'brick',
           brickId,
@@ -644,7 +778,13 @@ export class WorldState {
       Math.floor((footY + stepUpHeight) / PLATE_HEIGHT)
     );
     for (let y = maxPlate; y >= 0; y--) {
-      if (this.grid[this.cellIndex(gx, y, gz)] !== 0) {
+      const bid = this.grid[this.cellIndex(gx, y, gz)];
+      if (bid !== 0) {
+        const b = this.bricks.get(bid);
+        if (b) {
+          const def = getPartDef(b.partId);
+          if (def.passable && def.sy > 1) continue;
+        }
         return (y + 1) * PLATE_HEIGHT;
       }
     }
@@ -663,7 +803,21 @@ export class WorldState {
     for (let y = minY; y <= maxY; y++) {
       for (let z = minZ; z <= maxZ; z++) {
         for (let x = minX; x <= maxX; x++) {
-          if (this.grid[this.cellIndex(x, y, z)] !== 0) {
+          const bid = this.grid[this.cellIndex(x, y, z)];
+          if (bid !== 0) {
+            const b = this.bricks.get(bid);
+            if (b) {
+              const def = getPartDef(b.partId);
+              if (def.passable) continue;
+              // Allow smooth step-over onto a 1-plate floor/doorstep curb (<= 1 plate above feet)
+              if (
+                y === minY &&
+                b.y + def.sy - 1 === minY &&
+                (minY + 1) * PLATE_HEIGHT - footY <= PLATE_HEIGHT + 0.02
+              ) {
+                continue;
+              }
+            }
             return true;
           }
         }
@@ -674,14 +828,64 @@ export class WorldState {
 
   // ==================== Save / Load (100% Local & Safe) ====================
 
+  private sanitizeHouseConfig(raw: unknown): HouseConfig | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const h = raw as Partial<HouseConfig>;
+    const validSizes: HouseSize[] = ['cozy', 'wide', 'mansion'];
+    const validRoofs: HouseRoofStyle[] = ['gable', 'hip', 'modern', 'castle'];
+    const validFloors: HouseFloorStyle[] = ['wood', 'checker', 'tatami', 'pastel', 'stone'];
+
+    if (
+      typeof h.originX !== 'number' ||
+      !Number.isFinite(h.originX) ||
+      typeof h.originZ !== 'number' ||
+      !Number.isFinite(h.originZ) ||
+      !validSizes.includes(h.size as HouseSize) ||
+      !validRoofs.includes(h.roofStyle as HouseRoofStyle) ||
+      !validFloors.includes(h.floorStyle as HouseFloorStyle)
+    ) {
+      return null;
+    }
+
+    const size = h.size as HouseSize;
+    const houseW = size === 'mansion' ? 14 : size === 'wide' ? 12 : 10;
+    const houseD = size === 'mansion' ? 12 : 10;
+    const originX = Math.max(0, Math.min(WORLD_SIZE - houseW, Math.floor(h.originX)));
+    const originZ = Math.max(0, Math.min(WORLD_SIZE - houseD, Math.floor(h.originZ)));
+    const rot = (
+      typeof h.rot === 'number' && Number.isFinite(h.rot)
+        ? (((Math.floor(h.rot) % 4) + 4) % 4)
+        : 0
+    ) as Rotation;
+
+    const safeColor = (c: unknown, fallback: string) =>
+      typeof c === 'string' && COLOR_MAP.has(c) ? c : fallback;
+
+    return {
+      originX,
+      originZ,
+      rot,
+      size,
+      roofStyle: h.roofStyle as HouseRoofStyle,
+      roofColor: safeColor(h.roofColor, 'red'),
+      wallColor: safeColor(h.wallColor, 'white'),
+      trimColor: safeColor(h.trimColor, 'tan'),
+      doorColor: safeColor(h.doorColor, 'brown'),
+      floorStyle: h.floorStyle as HouseFloorStyle,
+      innerWallColor: safeColor(h.innerWallColor, 'tan'),
+      hasYard: typeof h.hasYard === 'boolean' ? h.hasYard : true,
+    };
+  }
+
   public exportSaveData(): WorldSaveData {
     return {
-      version: 1,
+      version: 2,
       name: this.worldName,
       theme: this.theme,
       timeOfDay: this.timeOfDay,
       savedAt: Date.now(),
       bricks: this.getAllBricks().map((b) => [b.partId, b.colorId, b.x, b.y, b.z, b.rot]),
+      house: this.houseConfig ? { ...this.houseConfig } : null,
     };
   }
 
@@ -703,6 +907,7 @@ export class WorldState {
       typeof data.name === 'string' && data.name.trim().length > 0
         ? data.name.slice(0, 40)
         : 'マイブロックワールド';
+    this.houseConfig = this.sanitizeHouseConfig(data.house);
 
     this.grid.fill(0);
     this.bricks.clear();

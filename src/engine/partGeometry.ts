@@ -119,6 +119,25 @@ function makeCylinder(
   return geo;
 }
 
+function makeRotatedBox(
+  w: number,
+  h: number,
+  d: number,
+  cx: number,
+  cy: number,
+  cz: number,
+  rx = 0,
+  ry = 0,
+  rz = 0
+): THREE.BufferGeometry {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  if (rx !== 0) geo.rotateX(rx);
+  if (rz !== 0) geo.rotateZ(rz);
+  if (ry !== 0) geo.rotateY(ry);
+  geo.translate(cx, cy, cz);
+  return geo;
+}
+
 /** Extruded profile along X axis (centered at cx=0), profile in (z, y) plane */
 function makeExtrudedAlongX(
   pointsZY: Array<[number, number]>,
@@ -458,6 +477,470 @@ function buildPart(def: PartDef): PartGeometryBundle {
     primary.push(makeCylinder(0.12, 0.42, 0.24, 0, h - 0.24, 0, 12));
     // Glowing warm lantern globe
     addAccent('glow_warm', makeCylinder(0.32, 0.26, 0.46, 0, h - 0.69, 0, 14));
+  } else if (id === 'bed_2x3') {
+    // Cozy 2x3 bed facing +Z: wood frame & headboard at -Z, white mattress/pillow, primary blanket on middle/+Z
+    const legX = w * 0.5 - 0.14;
+    const legZ = d * 0.5 - 0.14;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        addAccent('wood_trunk', makeBox(0.24, 0.22, 0.24, sx * legX, 0, sz * legZ));
+      }
+    }
+    // Wood bed frame + low footboard (+Z) + tall headboard (-Z)
+    addAccent('wood_trunk', makeBox(w, 0.2, d, 0, 0.2, 0));
+    addAccent('wood_trunk', makeBox(w, 0.22, 0.14, 0, 0.4, d * 0.5 - 0.07));
+    addAccent('wood_trunk', makeBox(w, h - 0.3, 0.2, 0, 0.2, -d * 0.5 + 0.1));
+    addAccent('wood_trunk', makeBox(w - 0.12, 0.1, 0.24, 0, h - 0.1, -d * 0.5 + 0.12));
+    // Decorative headboard side posts
+    addAccent('wood_trunk', makeBox(0.18, h - 0.22, 0.22, -w * 0.5 + 0.09, 0.2, -d * 0.5 + 0.11));
+    addAccent('wood_trunk', makeBox(0.18, h - 0.22, 0.22, w * 0.5 - 0.09, 0.2, -d * 0.5 + 0.11));
+    // Crisp white mattress & puffy layered pillow at -Z
+    addAccent('pom_white', makeBox(w - 0.14, 0.28, d - 0.36, 0, 0.4, 0.03));
+    addAccent('pom_white', makeBox(1.38, 0.14, 0.56, 0, 0.68, -0.88));
+    addAccent('pom_white', makeBox(1.18, 0.08, 0.4, 0, 0.82, -0.88));
+    // Sheet peeking right under blanket fold
+    addAccent('pom_white', makeBox(w - 0.12, 0.04, 0.1, 0, 0.68, -0.5));
+    // Primary-colored folded blanket covering middle/+Z with soft side drapes
+    primary.push(makeBox(w - 0.08, 0.13, 1.78, 0, 0.68, 0.44));
+    primary.push(makeBox(0.07, 0.28, 1.78, -w * 0.5 + 0.035, 0.46, 0.44));
+    primary.push(makeBox(0.07, 0.28, 1.78, w * 0.5 - 0.035, 0.46, 0.44));
+    primary.push(makeBox(w - 0.04, 0.09, 0.26, 0, 0.78, -0.34));
+  } else if (id === 'sofa_2x3') {
+    // Plush 2x3 sofa facing +X: wood feet, thick backrest along -X, armrests at -Z/+Z, pom_white throw pillow
+    const footX = w * 0.5 - 0.22;
+    const footZ = d * 0.5 - 0.22;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        addAccent('wood_trunk', makeCylinder(0.11, 0.09, 0.18, sx * footX, 0, sz * footZ, 12));
+      }
+    }
+    // Base frame
+    primary.push(makeBox(w - 0.06, 0.22, d - 0.06, 0, 0.18, 0));
+    // Thick backrest along -X with rounded-block top lip & back cushions
+    primary.push(makeBox(0.46, 0.91, d - 0.08, -w * 0.5 + 0.25, 0.18, 0));
+    primary.push(makeBox(0.36, 0.1, d - 0.22, -w * 0.5 + 0.25, 1.09, 0));
+    primary.push(makeBox(0.16, 0.48, 1.04, -0.44, 0.6, -0.55));
+    primary.push(makeBox(0.16, 0.48, 1.04, -0.44, 0.6, 0.55));
+    // Left & right armrests at -Z/+Z with soft top pads
+    for (const sz of [-1, 1]) {
+      const az = sz * (d * 0.5 - 0.19);
+      primary.push(makeBox(w - 0.1, 0.56, 0.34, 0.02, 0.18, az));
+      primary.push(makeBox(w - 0.18, 0.09, 0.28, 0.02, 0.74, az));
+    }
+    // 2 plush seat cushions
+    for (const cz of [-0.55, 0.55]) {
+      primary.push(makeBox(1.34, 0.22, 1.04, 0.26, 0.4, cz));
+      primary.push(makeBox(1.22, 0.05, 0.94, 0.26, 0.62, cz));
+    }
+    // Cute tilted pom_white throw pillow tucked in -Z corner facing (+X, +Z)
+    addAccent('pom_white', makeRotatedBox(0.18, 0.34, 0.38, -0.18, 0.82, -0.84, 0, -0.42, 0.22));
+    addAccent('pom_white', makeRotatedBox(0.21, 0.24, 0.28, -0.18, 0.82, -0.84, 0, -0.42, 0.22));
+  } else if (id === 'chair_1x1') {
+    // Cozy 1x1 chair facing +Z: 4 wood legs, primary seat pad, tall backrest at -Z
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        addAccent('wood_trunk', makeBox(0.13, 0.48, 0.13, sx * 0.34, 0, sz * 0.34));
+      }
+    }
+    // Under-seat wood apron & backrest side posts
+    addAccent('wood_trunk', makeBox(0.78, 0.08, 0.78, 0, 0.4, 0));
+    addAccent('wood_trunk', makeBox(0.12, h - 0.5, 0.12, -0.34, 0.5, -0.35));
+    addAccent('wood_trunk', makeBox(0.12, h - 0.5, 0.12, 0.34, 0.5, -0.35));
+    // Primary-colored seat pad & backrest panels
+    primary.push(makeBox(w - 0.06, 0.13, d - 0.06, 0, 0.48, 0));
+    primary.push(makeBox(w - 0.14, 0.04, d - 0.14, 0, 0.61, 0));
+    primary.push(makeBox(0.64, 0.16, 0.1, 0, 0.73, -0.35));
+    primary.push(makeBox(0.82, 0.24, 0.14, 0, 0.93, -0.35));
+  } else if (id === 'table_2x2') {
+    // Symmetric 2x2 table with wood legs, primary tabletop & top studs for stacking lamps/flowers
+    const legOff = w * 0.5 - 0.22;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        addAccent('wood_trunk', makeBox(0.24, h - 0.2, 0.24, sx * legOff, 0, sz * legOff));
+      }
+    }
+    addAccent('wood_trunk', makeBox(w - 0.32, 0.12, d - 0.32, 0, h - 0.3, 0));
+    primary.push(...makeBrickBox(w, 0.2, d, 0, h - 0.2, 0));
+    addTopStudsForFootprint(primary, def.sx, def.sz, h);
+  } else if (id === 'desk_2x3') {
+    // 2x3 PC desk facing +X: primary legs/drawers & tabletop, dark_ink monitor + glow_cyan screen, keyboard & silver mouse
+    const deskY = 0.8;
+    const bodyW = w - 0.14;
+    primary.push(...makeBrickBox(w, 0.14, d, 0, deskY - 0.14, 0));
+    // Left (-Z) side panel leg & back modesty panel (-X)
+    primary.push(makeBox(bodyW, deskY - 0.14, 0.16, 0, 0, -d * 0.5 + 0.12));
+    primary.push(makeBox(0.1, 0.38, d - 0.9, -w * 0.5 + 0.12, 0.28, -0.32));
+    // Right (+Z) drawer cabinet with 2 drawers & silver handles facing +X
+    const drawerZ = d * 0.5 - 0.44;
+    primary.push(makeBox(bodyW, deskY - 0.14, 0.78, 0, 0, drawerZ));
+    primary.push(makeBox(0.05, 0.24, 0.66, bodyW * 0.5 + 0.015, 0.08, drawerZ));
+    primary.push(makeBox(0.05, 0.24, 0.66, bodyW * 0.5 + 0.015, 0.36, drawerZ));
+    addAccent('metal_silver', makeBox(0.04, 0.05, 0.24, bodyW * 0.5 + 0.045, 0.18, drawerZ));
+    addAccent('metal_silver', makeBox(0.04, 0.05, 0.24, bodyW * 0.5 + 0.045, 0.46, drawerZ));
+    // Monitor stand + housing + glowing cyan screen facing +X
+    addAccent('dark_ink', makeBox(0.34, 0.05, 0.5, -0.38, deskY, -0.15));
+    addAccent('dark_ink', makeBox(0.12, 0.22, 0.14, -0.44, deskY + 0.05, -0.15));
+    addAccent('dark_ink', makeBox(0.14, 0.58, 1.24, -0.38, deskY + 0.2, -0.15));
+    addAccent('glow_cyan', makeBox(0.04, 0.46, 1.1, -0.3, deskY + 0.26, -0.15));
+    // Keyboard & keycap rows + metallic silver mouse
+    addAccent('dark_ink', makeBox(0.34, 0.05, 0.96, 0.32, deskY, -0.22));
+    addAccent('dark_ink', makeBox(0.09, 0.03, 0.84, 0.24, deskY + 0.05, -0.22));
+    addAccent('dark_ink', makeBox(0.09, 0.03, 0.84, 0.38, deskY + 0.05, -0.22));
+    addAccent('metal_silver', makeBox(0.22, 0.065, 0.16, 0.36, deskY, 0.54));
+    // Small cozy mug on corner
+    addAccent('pom_white', makeCylinder(0.11, 0.1, 0.2, -0.42, deskY, 1.06, 12));
+  } else if (id === 'bookshelf_1x3') {
+    // Tall 1x3 bookshelf facing +X with top studs & varied blocky books across 3 shelves
+    primary.push(makeBox(w, 0.16, d, 0, 0, 0));
+    primary.push(makeBox(w, 0.16, d, 0, h - 0.16, 0));
+    primary.push(makeBox(w, h - 0.32, 0.16, 0, 0.16, -d * 0.5 + 0.08));
+    primary.push(makeBox(w, h - 0.32, 0.16, 0, 0.16, d * 0.5 - 0.08));
+    primary.push(makeBox(0.14, h - 0.32, d - 0.32, -w * 0.5 + 0.07, 0.16, 0));
+    primary.push(makeBox(w - 0.14, 0.12, d - 0.32, 0.05, 0.78, 0));
+    primary.push(makeBox(w - 0.14, 0.12, d - 0.32, 0.05, 1.5, 0));
+    addTopStudsForFootprint(primary, def.sx, def.sz, h);
+
+    const addBook = (
+      bucket: FixedMaterialBucket,
+      cz: number,
+      thickZ: number,
+      bh: number,
+      depthX: number,
+      shelfY: number
+    ) => {
+      addAccent(bucket, makeBox(depthX, bh, thickZ, -0.32 + depthX * 0.5, shelfY, cz));
+    };
+
+    // Bottom shelf (y = 0.16): upright colorful books + horizontal stack on +Z
+    addBook('wood_trunk', -1.18, 0.22, 0.54, 0.7, 0.16);
+    addBook('pom_white', -0.94, 0.18, 0.46, 0.66, 0.16);
+    addBook('blush_pink', -0.72, 0.2, 0.52, 0.72, 0.16);
+    addBook('flower_center', -0.48, 0.22, 0.44, 0.64, 0.16);
+    addBook('plant_stem', -0.22, 0.22, 0.55, 0.7, 0.16);
+    addBook('dark_ink', 0.02, 0.18, 0.48, 0.66, 0.16);
+    addBook('pom_white', 0.24, 0.2, 0.5, 0.68, 0.16);
+    // Horizontal stacked books on right end of bottom shelf
+    addAccent('blush_pink', makeBox(0.68, 0.15, 0.62, 0.04, 0.16, 0.88));
+    addAccent('pom_white', makeBox(0.62, 0.14, 0.56, 0.02, 0.31, 0.88));
+    addAccent('flower_center', makeBox(0.56, 0.12, 0.5, 0.0, 0.45, 0.88));
+
+    // Middle shelf (y = 0.90): books + 1 leaning book + glass/glow_cyan curio
+    addBook('blush_pink', -1.16, 0.24, 0.52, 0.72, 0.9);
+    addBook('pom_white', -0.9, 0.2, 0.46, 0.66, 0.9);
+    addBook('flower_center', -0.66, 0.22, 0.54, 0.7, 0.9);
+    addBook('wood_trunk', -0.42, 0.18, 0.48, 0.65, 0.9);
+    // Slightly tilted book
+    addAccent('plant_stem', makeRotatedBox(0.64, 0.46, 0.18, 0.0, 1.14, -0.14, -0.24, 0, 0));
+    // Glowing bottle / curio ornament + right books
+    addAccent('glass', makeCylinder(0.14, 0.16, 0.34, 0.08, 0.9, 0.34, 10));
+    addAccent('glow_cyan', makeBox(0.16, 0.16, 0.16, 0.08, 0.98, 0.34));
+    addBook('pom_white', 0.72, 0.2, 0.5, 0.68, 0.9);
+    addBook('blush_pink', 0.96, 0.22, 0.54, 0.72, 0.9);
+    addBook('wood_trunk', 1.2, 0.18, 0.46, 0.66, 0.9);
+
+    // Top shelf (y = 1.62): encyclopedias + warm cube accent
+    addBook('flower_center', -1.18, 0.2, 0.54, 0.7, 1.62);
+    addBook('wood_trunk', -0.94, 0.22, 0.56, 0.72, 1.62);
+    addBook('pom_white', -0.7, 0.2, 0.52, 0.68, 1.62);
+    addBook('blush_pink', -0.46, 0.2, 0.48, 0.66, 1.62);
+    // Small warm accent lamp cube in center gap
+    addAccent('metal_gold', makeBox(0.32, 0.08, 0.32, 0.04, 1.62, 0.0));
+    addAccent('glow_warm', makeBox(0.24, 0.26, 0.24, 0.04, 1.7, 0.0));
+    addBook('plant_stem', 0.44, 0.2, 0.5, 0.68, 1.62);
+    addBook('pom_white', 0.68, 0.22, 0.55, 0.72, 1.62);
+    addBook('flower_center', 0.94, 0.2, 0.48, 0.66, 1.62);
+    addBook('dark_ink', 1.18, 0.2, 0.54, 0.7, 1.62);
+  } else if (id === 'tv_1x3') {
+    // 1x3 TV on low wood media stand facing +X, recessed dark_ink screen + glow_cyan bar + twin silver antennas
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        addAccent('wood_trunk', makeBox(0.14, 0.12, 0.16, sx * 0.32, 0, sz * 1.26));
+      }
+    }
+    addAccent('wood_trunk', makeBox(w - 0.06, 0.34, d - 0.04, 0, 0.12, 0));
+    addAccent('dark_ink', makeBox(0.05, 0.14, 1.0, w * 0.5 - 0.035, 0.22, 0));
+    addAccent('metal_gold', makeBox(0.04, 0.06, 0.06, w * 0.5 - 0.02, 0.26, -0.88));
+    addAccent('metal_gold', makeBox(0.04, 0.06, 0.06, w * 0.5 - 0.02, 0.26, 0.88));
+    // TV stand neck
+    addAccent('dark_ink', makeBox(0.26, 0.12, 0.68, 0, 0.46, 0));
+    // Primary-colored TV housing + 4-sided bezel for recessed screen
+    const tvD = d - 0.24;
+    primary.push(makeBox(0.28, 0.86, tvD, -0.09, 0.56, 0));
+    primary.push(makeBox(0.14, 0.1, tvD, 0.12, 0.56, 0));
+    primary.push(makeBox(0.14, 0.1, tvD, 0.12, 1.32, 0));
+    primary.push(makeBox(0.14, 0.66, 0.14, 0.12, 0.66, -tvD * 0.5 + 0.07));
+    primary.push(makeBox(0.14, 0.66, 0.14, 0.12, 0.66, tvD * 0.5 - 0.07));
+    // Wide recessed dark_ink screen facing +X with subtle glow_cyan screen bars
+    addAccent('dark_ink', makeBox(0.06, 0.66, tvD - 0.28, 0.08, 0.66, 0));
+    addAccent('glow_cyan', makeBox(0.03, 0.1, 1.72, 0.12, 0.82, -0.18));
+    addAccent('glow_cyan', makeBox(0.03, 0.08, 0.84, 0.12, 1.0, -0.45));
+    addAccent('glow_cyan', makeBox(0.04, 0.04, 0.08, 0.19, 0.59, 1.12));
+    // Tiny twin metal_silver antennas on top
+    addAccent('dark_ink', makeCylinder(0.09, 0.11, 0.04, -0.04, 1.42, 0, 10));
+    for (const side of [-1, 1]) {
+      const ant = new THREE.CylinderGeometry(0.015, 0.022, 0.17, 8);
+      ant.translate(0, 0.085, 0);
+      ant.rotateX(side * 0.55);
+      ant.translate(-0.04, 1.42, side * 0.03);
+      addAccent('metal_silver', ant);
+      const tip = new THREE.SphereGeometry(0.024, 8, 6);
+      tip.translate(
+        -0.04,
+        1.42 + 0.17 * Math.cos(0.55),
+        side * (0.03 + 0.17 * Math.sin(0.55))
+      );
+      addAccent('metal_silver', tip);
+    }
+  } else if (id === 'piano_2x3') {
+    // Upright 2x3 piano facing +X: primary body, lower leg panels, music stand, white/black keys, gold foot pedals
+    primary.push(makeBox(1.04, h - 0.08, d - 0.08, -0.45, 0, 0));
+    primary.push(makeBox(1.1, 0.08, d - 0.02, -0.43, h - 0.08, 0));
+    // Lower leg panels & keybed support extending toward +X
+    primary.push(makeBox(0.84, 0.7, 0.18, 0.44, 0, -d * 0.5 + 0.14));
+    primary.push(makeBox(0.84, 0.7, 0.18, 0.44, 0, d * 0.5 - 0.14));
+    primary.push(makeBox(0.92, 0.12, d - 0.08, 0.48, 0.68, 0));
+    primary.push(makeBox(0.78, 0.16, 0.16, 0.46, 0.8, -d * 0.5 + 0.14));
+    primary.push(makeBox(0.78, 0.16, 0.16, 0.46, 0.8, d * 0.5 - 0.14));
+    // Music stand ledge + tilted white music sheet
+    primary.push(makeBox(0.14, 0.06, 1.24, 0.12, 1.06, 0));
+    addAccent('pom_white', makeRotatedBox(0.04, 0.34, 0.86, 0.11, 1.27, 0, 0, 0, 0.16));
+    // Crisp pom_white keyboard ledge & tiny dark_ink black keys (2-3-2-3 octave layout)
+    addAccent('pom_white', makeBox(0.76, 0.11, d - 0.44, 0.46, 0.8, 0));
+    const blackKeyZs = [-1.08, -0.88, -0.56, -0.36, -0.16, 0.16, 0.36, 0.68, 0.88, 1.08];
+    for (const kz of blackKeyZs) {
+      addAccent('dark_ink', makeBox(0.44, 0.07, 0.09, 0.3, 0.91, kz));
+    }
+    // Pedal plinth + 3 metal_gold foot pedals
+    primary.push(makeBox(0.14, 0.18, 0.86, 0.08, 0, 0));
+    for (const pz of [-0.24, 0, 0.24]) {
+      addAccent('metal_gold', makeBox(0.22, 0.06, 0.09, 0.2, 0.05, pz));
+    }
+  } else if (id === 'kitchen_1x3') {
+    // 1x3 kitchen counter facing +X: primary cabinet + silver handles, white countertop, recessed sink + faucet, stovetop + 2 burners, clear top stud
+    const baseH = h - 0.14;
+    primary.push(makeBox(w - 0.04, baseH, d, 0, 0, 0));
+    // Raised cabinet doors (-Z) & 2 drawers (+Z) facing +X
+    primary.push(makeBox(0.05, 0.78, 0.6, w * 0.5 - 0.015, 0.16, -1.04));
+    primary.push(makeBox(0.05, 0.78, 0.6, w * 0.5 - 0.015, 0.16, -0.38));
+    primary.push(makeBox(0.05, 0.34, 1.24, w * 0.5 - 0.015, 0.16, 0.72));
+    primary.push(makeBox(0.05, 0.34, 1.24, w * 0.5 - 0.015, 0.58, 0.72));
+    // Metallic silver handles facing +X
+    addAccent('metal_silver', makeBox(0.05, 0.24, 0.05, w * 0.5 + 0.015, 0.56, -0.8));
+    addAccent('metal_silver', makeBox(0.05, 0.24, 0.05, w * 0.5 + 0.015, 0.56, -0.62));
+    addAccent('metal_silver', makeBox(0.05, 0.05, 0.36, w * 0.5 + 0.015, 0.31, 0.72));
+    addAccent('metal_silver', makeBox(0.05, 0.05, 0.36, w * 0.5 + 0.015, 0.73, 0.72));
+    // Pom_white countertop framed around recessed sink on -Z half
+    const sinkZ0 = -1.32;
+    const sinkZ1 = -0.44;
+    const sinkMidZ = (sinkZ0 + sinkZ1) * 0.5;
+    const sinkLenZ = sinkZ1 - sinkZ0;
+    const rightSlabLen = d * 0.5 - sinkZ1;
+    addAccent('pom_white', makeBox(w, 0.14, rightSlabLen, 0, baseH, sinkZ1 + rightSlabLen * 0.5));
+    const leftRimLen = d * 0.5 + sinkZ0;
+    addAccent('pom_white', makeBox(w, 0.14, leftRimLen, 0, baseH, -d * 0.5 + leftRimLen * 0.5));
+    addAccent('pom_white', makeBox(0.22, 0.14, sinkLenZ, -w * 0.5 + 0.11, baseH, sinkMidZ));
+    addAccent('pom_white', makeBox(0.16, 0.14, sinkLenZ, w * 0.5 - 0.08, baseH, sinkMidZ));
+    // Metal_silver recessed sink basin & curved faucet
+    addAccent('metal_silver', makeBox(0.6, 0.04, sinkLenZ, 0.03, h - 0.12, sinkMidZ));
+    addAccent('metal_silver', makeBox(0.04, 0.09, sinkLenZ, -0.25, h - 0.1, sinkMidZ));
+    addAccent('metal_silver', makeBox(0.04, 0.09, sinkLenZ, 0.31, h - 0.1, sinkMidZ));
+    addAccent('metal_silver', makeBox(0.6, 0.09, 0.04, 0.03, h - 0.1, sinkZ0 + 0.02));
+    addAccent('metal_silver', makeBox(0.6, 0.09, 0.04, 0.03, h - 0.1, sinkZ1 - 0.02));
+    addAccent('dark_ink', makeCylinder(0.075, 0.075, 0.02, 0.03, h - 0.08, sinkMidZ, 10));
+    // Curved faucet rising from back rim (-X) over sink
+    addAccent('metal_silver', makeCylinder(0.075, 0.085, 0.06, -0.37, h, sinkMidZ, 10));
+    addAccent('metal_silver', makeCylinder(0.042, 0.048, 0.25, -0.37, h + 0.06, sinkMidZ, 10));
+    addAccent('metal_silver', makeBox(0.25, 0.065, 0.065, -0.25, h + 0.25, sinkMidZ));
+    addAccent('metal_silver', makeCylinder(0.038, 0.042, 0.1, -0.14, h + 0.17, sinkMidZ, 10));
+    // Dark_ink stovetop + 2 burner rings on +Z half
+    addAccent('dark_ink', makeBox(0.76, 0.04, 0.98, 0.02, h, 0.94));
+    for (const bz of [0.68, 1.2]) {
+      addAccent('metal_silver', makeCylinder(0.19, 0.2, 0.03, 0.02, h + 0.04, bz, 14));
+      addAccent('dark_ink', makeCylinder(0.11, 0.11, 0.036, 0.02, h + 0.04, bz, 12));
+    }
+    // Top stud on clear center counter spot (grid cell z=0)
+    addAccent('pom_white', makeStud(0, h, 0));
+  } else if (id === 'fridge_2x2') {
+    // Tall 2x2 fridge facing +Z with upper/lower door seams, 2 silver handles, glow_cyan dispenser & top studs
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        addAccent('dark_ink', makeBox(0.22, 0.06, 0.22, sx * 0.76, 0, sz * 0.76));
+      }
+    }
+    // Main rear body
+    primary.push(makeBox(w, h - 0.05, d - 0.28, 0, 0.05, -0.14));
+    // Lower freezer door + dark seam + upper fridge door on +Z
+    primary.push(makeBox(w - 0.04, 0.84, 0.2, 0, 0.07, d * 0.5 - 0.16));
+    addAccent('dark_ink', makeBox(w - 0.1, 0.06, 0.12, 0, 0.91, d * 0.5 - 0.2));
+    primary.push(makeBox(w - 0.04, h - 0.97, 0.2, 0, 0.97, d * 0.5 - 0.16));
+    // 2 sleek vertical metal_silver door handles on +Z
+    const handleX = 0.68;
+    const doorFrontZ = d * 0.5 - 0.06;
+    addAccent('metal_silver', makeBox(0.08, 0.54, 0.07, handleX, 1.2, doorFrontZ + 0.06));
+    addAccent('metal_silver', makeBox(0.07, 0.06, 0.07, handleX, 1.26, doorFrontZ + 0.02));
+    addAccent('metal_silver', makeBox(0.07, 0.06, 0.07, handleX, 1.62, doorFrontZ + 0.02));
+    addAccent('metal_silver', makeBox(0.08, 0.38, 0.07, handleX, 0.42, doorFrontZ + 0.06));
+    addAccent('metal_silver', makeBox(0.07, 0.06, 0.07, handleX, 0.47, doorFrontZ + 0.02));
+    addAccent('metal_silver', makeBox(0.07, 0.06, 0.07, handleX, 0.69, doorFrontZ + 0.02));
+    // Small glow_cyan water dispenser on upper door
+    addAccent('dark_ink', makeBox(0.42, 0.46, 0.05, -0.24, 1.46, doorFrontZ + 0.01));
+    addAccent('glow_cyan', makeBox(0.28, 0.16, 0.04, -0.24, 1.72, doorFrontZ + 0.035));
+    addAccent('metal_silver', makeBox(0.3, 0.04, 0.07, -0.24, 1.48, doorFrontZ + 0.035));
+    addTopStudsForFootprint(primary, def.sx, def.sz, h);
+  } else if (id === 'fireplace_2x3') {
+    // 2x3 brick fireplace facing +X: hearth, chimney surround, mantel ledge, top studs, recessed firebox, logs & layered flames
+    primary.push(...makeBrickBox(w, 0.22, d, 0, 0, 0));
+    // Left & right side surround pillars + back wall
+    primary.push(makeBox(w - 0.14, 1.24, 0.72, -0.05, 0.22, -d * 0.5 + 0.36));
+    primary.push(makeBox(w - 0.14, 1.24, 0.72, -0.05, 0.22, d * 0.5 - 0.36));
+    // Subtle decorative brick bands on front pillar faces
+    for (const by of [0.54, 0.96]) {
+      primary.push(makeBox(0.05, 0.1, 0.68, w * 0.5 - 0.1, by, -d * 0.5 + 0.36));
+      primary.push(makeBox(0.05, 0.1, 0.68, w * 0.5 - 0.1, by, d * 0.5 - 0.36));
+    }
+    primary.push(makeBox(0.44, 1.24, 1.56, -w * 0.5 + 0.22, 0.22, 0));
+    // Mantel ledge + tapered chimney breast + top cornice with full 2x3 top studs
+    primary.push(...makeBrickBox(w, 0.18, d, 0, 1.46, 0));
+    primary.push(makeBox(w - 0.24, 0.61, d - 0.44, -0.1, 1.64, 0));
+    primary.push(makeBox(w, 0.14, d, 0, h - 0.14, 0));
+    addTopStudsForFootprint(primary, def.sx, def.sz, h);
+    // Recessed dark_ink firebox lining facing +X
+    addAccent('dark_ink', makeBox(0.1, 1.18, 1.48, -w * 0.5 + 0.48, 0.22, 0));
+    addAccent('dark_ink', makeBox(1.18, 0.06, 1.48, 0.08, 0.22, 0));
+    addAccent('dark_ink', makeBox(1.18, 1.18, 0.06, 0.08, 0.22, -0.74));
+    addAccent('dark_ink', makeBox(1.18, 1.18, 0.06, 0.08, 0.22, 0.74));
+    addAccent('dark_ink', makeBox(1.18, 0.06, 1.48, 0.08, 1.4, 0));
+    // Wood_trunk logs inside firebox
+    for (const lx of [0.02, 0.24]) {
+      const log = new THREE.CylinderGeometry(0.11, 0.11, 1.02, 10);
+      log.rotateX(Math.PI / 2);
+      log.translate(lx, 0.38, 0);
+      addAccent('wood_trunk', log);
+    }
+    const topLog = new THREE.CylinderGeometry(0.095, 0.095, 0.86, 10);
+    topLog.rotateX(Math.PI / 2);
+    topLog.rotateY(0.35);
+    topLog.translate(0.12, 0.5, 0);
+    addAccent('wood_trunk', topLog);
+    // Bright glow_warm layered block flames
+    addAccent('glow_warm', makeBox(0.34, 0.28, 0.74, 0.1, 0.48, 0));
+    addAccent('glow_warm', makeBox(0.24, 0.48, 0.3, 0.12, 0.68, 0));
+    addAccent('glow_warm', makeBox(0.2, 0.36, 0.24, 0.14, 0.62, -0.32));
+    addAccent('glow_warm', makeBox(0.2, 0.34, 0.24, 0.14, 0.62, 0.32));
+    addAccent('glow_warm', makeBox(0.14, 0.18, 0.14, 0.12, 1.12, 0.04));
+  } else if (id === 'table_lamp_1x1') {
+    // Symmetric 1x1 table lamp: gold base + stem, glow_warm inner bulb, primary tapered lampshade
+    addAccent('metal_gold', makeCylinder(0.28, 0.34, 0.12, 0, 0, 0, 16));
+    addAccent('metal_gold', makeCylinder(0.18, 0.24, 0.08, 0, 0.12, 0, 14));
+    addAccent('metal_gold', makeCylinder(0.065, 0.085, 0.44, 0, 0.2, 0, 12));
+    // Warm glowing inner bulb visible underneath & subtle glow rim on top opening
+    addAccent('glow_warm', makeCylinder(0.18, 0.14, 0.2, 0, 0.5, 0, 14));
+    addAccent('glow_warm', makeCylinder(0.22, 0.22, 0.025, 0, 1.145, 0, 14));
+    // Primary-colored tapered lampshade + tiny gold finial on top
+    primary.push(makeCylinder(0.28, 0.44, 0.52, 0, 0.64, 0, 18));
+    addAccent('metal_gold', makeCylinder(0.05, 0.07, 0.045, 0, 1.145, 0, 10));
+  } else if (id === 'potted_plant_1x1') {
+    // Symmetric 1x1 potted plant: terracotta-style tapered pot + rim + soil + lush layered plant_stem fronds
+    primary.push(makeCylinder(0.36, 0.25, 0.52, 0, 0, 0, 16));
+    primary.push(makeCylinder(0.41, 0.39, 0.14, 0, 0.5, 0, 16));
+    addAccent('wood_trunk', makeCylinder(0.34, 0.34, 0.08, 0, 0.58, 0, 14));
+    addAccent('plant_stem', makeCylinder(0.08, 0.1, 0.34, 0, 0.62, 0, 10));
+
+    const addLeafTier = (
+      count: number,
+      angleOffset: number,
+      leafW: number,
+      leafLen: number,
+      leafT: number,
+      tilt: number,
+      baseY: number
+    ) => {
+      for (let i = 0; i < count; i++) {
+        const ang = angleOffset + (i / count) * Math.PI * 2;
+        const leaf = new THREE.BoxGeometry(leafW, leafLen, leafT);
+        leaf.translate(0, leafLen * 0.5, 0);
+        leaf.rotateX(tilt);
+        leaf.rotateY(ang);
+        leaf.translate(0, baseY, 0);
+        addAccent('plant_stem', leaf);
+      }
+    };
+
+    addLeafTier(5, 0, 0.16, 0.44, 0.06, 0.78, 0.64);
+    addLeafTier(5, Math.PI / 5, 0.17, 0.58, 0.06, 0.52, 0.72);
+    addLeafTier(4, Math.PI / 4, 0.14, 0.58, 0.055, 0.24, 0.86);
+    addLeafTier(2, 0.4, 0.11, 0.54, 0.05, 0.1, 0.98);
+  } else if (id === 'rug_2x3') {
+    // Flat symmetric 2x3 cozy rug (height ~0.165) with pom_white woven border frame & tiny tassels
+    primary.push(makeBox(w - 0.1, 0.14, d - 0.16, 0, 0, 0));
+    primary.push(makeBox(w - 0.44, 0.025, d - 0.5, 0, 0.14, 0));
+    // Pom_white woven border frame on top
+    addAccent('pom_white', makeBox(w - 0.22, 0.025, 0.12, 0, 0.14, -d * 0.5 + 0.22));
+    addAccent('pom_white', makeBox(w - 0.22, 0.025, 0.12, 0, 0.14, d * 0.5 - 0.22));
+    addAccent('pom_white', makeBox(0.12, 0.025, d - 0.56, -w * 0.5 + 0.17, 0.14, 0));
+    addAccent('pom_white', makeBox(0.12, 0.025, d - 0.56, w * 0.5 - 0.17, 0.14, 0));
+    // Tiny corner tassels & fringe tufts along -Z/+Z ends
+    for (const sz of [-1, 1]) {
+      const tz = sz * (d * 0.5 - 0.06);
+      for (const tx of [-w * 0.5 + 0.12, -0.42, 0, 0.42, w * 0.5 - 0.12]) {
+        addAccent('pom_white', makeBox(0.1, 0.055, 0.12, tx, 0, tz));
+      }
+    }
+  } else if (id === 'mailbox_1x1') {
+    // 1x1 yard mailbox facing +Z: wood post + base, primary rounded mailbox top, dark_ink slot flap on +Z, raised flag on +X
+    addAccent('wood_trunk', makeBox(0.54, 0.14, 0.54, 0, 0, 0));
+    addAccent('wood_trunk', makeBox(0.22, 0.86, 0.22, 0, 0.14, 0));
+    addAccent('wood_trunk', makeBox(0.48, 0.08, 0.64, 0, 0.96, 0));
+    // Primary-colored mailbox body (lower box + horizontal half-cylinder roof along Z)
+    primary.push(makeBox(0.56, 0.24, 0.82, 0, 1.04, 0));
+    const mbRoof = new THREE.CylinderGeometry(
+      0.28,
+      0.28,
+      0.82,
+      16,
+      1,
+      false,
+      -Math.PI * 0.5,
+      Math.PI
+    );
+    mbRoof.rotateX(-Math.PI * 0.5);
+    mbRoof.translate(0, 1.28, 0);
+    primary.push(mbRoof);
+    // Dark_ink mail slot flap & tiny silver knob on +Z
+    addAccent('dark_ink', makeBox(0.42, 0.12, 0.05, 0, 1.2, 0.42));
+    addAccent('metal_silver', makeBox(0.12, 0.05, 0.05, 0, 1.12, 0.43));
+    // Raised flag on +X side
+    addAccent('metal_silver', makeBox(0.06, 0.06, 0.06, 0.3, 1.16, 0.06));
+    addAccent('metal_gold', makeBox(0.05, 0.34, 0.05, 0.32, 1.16, 0.06));
+    addAccent('flower_center', makeBox(0.05, 0.14, 0.18, 0.32, 1.38, -0.02));
+  } else if (id === 'bench_1x3') {
+    // 1x3 park bench facing +X: dark_ink/silver side legs & armrests, primary slatted wooden seat & angled backrest at -X
+    const sideZ = d * 0.5 - 0.16;
+    for (const sz of [-1, 1]) {
+      const cz = sz * sideZ;
+      // Front & rear legs + angled backrest support bar
+      addAccent('dark_ink', makeBox(0.11, 0.48, 0.1, 0.34, 0, cz));
+      addAccent('dark_ink', makeBox(0.11, 0.5, 0.1, -0.26, 0, cz));
+      addAccent('dark_ink', makeRotatedBox(0.1, 0.7, 0.1, -0.33, 0.8, cz, 0, 0, 0.2));
+      // Seat rail & armrest
+      addAccent('dark_ink', makeBox(0.68, 0.08, 0.1, 0.04, 0.44, cz));
+      addAccent('dark_ink', makeBox(0.08, 0.24, 0.09, 0.34, 0.48, cz));
+      addAccent('dark_ink', makeBox(0.62, 0.07, 0.11, 0.05, 0.68, cz));
+      // Metallic silver rivet bolts on outer frame faces
+      addAccent('metal_silver', makeBox(0.06, 0.06, 0.04, 0.34, 0.46, cz + sz * 0.06));
+      addAccent('metal_silver', makeBox(0.06, 0.06, 0.04, -0.26, 0.46, cz + sz * 0.06));
+    }
+    // Under-seat metal stretcher bar connecting left & right frames
+    addAccent('metal_silver', makeBox(0.08, 0.07, d - 0.34, 0.04, 0.2, 0));
+    // Primary-colored slatted wooden seat (3 planks)
+    const slatD = d - 0.12;
+    for (const sx of [-0.14, 0.09, 0.32]) {
+      primary.push(makeBox(0.18, 0.07, slatD, sx, 0.5, 0));
+    }
+    // Primary-colored angled slatted backrest at -X (3 planks)
+    primary.push(makeRotatedBox(0.07, 0.16, slatD, -0.25, 0.72, 0, 0, 0, 0.2));
+    primary.push(makeRotatedBox(0.07, 0.16, slatD, -0.29, 0.91, 0, 0, 0, 0.2));
+    primary.push(makeRotatedBox(0.07, 0.16, slatD, -0.33, 1.1, 0, 0, 0, 0.2));
   } else if (id === 'wheel_2x2') {
     // Top mudguard brick + big rubber tire underneath
     const topH = PLATE_HEIGHT;

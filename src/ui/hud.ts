@@ -2,8 +2,21 @@ import { COLORS, getColorDef } from '../data/colors';
 import { MISSIONS } from '../data/missions';
 import { PART_CATEGORIES, PARTS } from '../data/parts';
 import { BUILTIN_STAMPS } from '../data/stamps';
+import {
+  HOUSE_DOOR_COLORS,
+  HOUSE_FLOOR_STYLES,
+  HOUSE_INNER_WALL_COLORS,
+  HOUSE_ROOF_COLORS,
+  HOUSE_ROOF_STYLES,
+  HOUSE_ROOM_PRESETS,
+  HOUSE_SIZE_SPECS,
+  HOUSE_WALL_COLORS,
+} from '../engine/houseManager';
 import { WORLD_SIZE } from '../types';
 import type {
+  HouseConfig,
+  HouseRoomPreset,
+  HouseSize,
   PartCategory,
   PlayCameraMode,
   PlayVehicleMode,
@@ -14,12 +27,25 @@ import type {
 } from '../types';
 import type { SaveSlotSummary } from '../engine/worldState';
 
+export type HouseTab = 'exterior' | 'interior' | 'furniture';
+export type HouseFurnitureAction = 'place' | 'paint' | 'delete';
+
 export interface HudCallbacks {
   onSelectTool: (tool: ToolMode) => void;
   onSelectPart: (partId: string) => void;
   onSelectColor: (colorId: string) => void;
   onSelectStamp: (stampId: string) => void;
   onCreateCustomStamp: () => void;
+  onHouseCreateHere: () => void;
+  onHouseToggleRelocate: () => void;
+  onHouseUpdateConfig: (patch: Partial<HouseConfig>) => void;
+  onHouseApplyRoomPreset: (preset: HouseRoomPreset) => void;
+  onHouseToggleCutaway: () => void;
+  onHouseTabChange: (tab: HouseTab) => void;
+  onHouseFurnitureActionChange: (action: HouseFurnitureAction) => void;
+  onHouseSelectFurniture: (partId: string) => void;
+  onHouseEnterPlay: () => void;
+  onHouseFocusCamera: () => void;
   onRotate: () => void;
   onToggleContinuous: () => void;
   onUndo: () => void;
@@ -83,6 +109,12 @@ export class GameHUD {
   private playVehicle: PlayVehicleMode = 'walk';
   private playCamera: PlayCameraMode = 'third';
   private isSmashed = false;
+  private houseConfig: HouseConfig | null = null;
+  private houseTab: HouseTab = 'exterior';
+  private houseCutawayOpen = false;
+  private houseRelocating = false;
+  private houseFurnitureAction: HouseFurnitureAction = 'place';
+  private houseFurniturePartId = 'bed_2x3';
 
   // Element refs
   private brickCountEl!: HTMLElement;
@@ -165,6 +197,7 @@ export class GameHUD {
       { id: 'paint', icon: '🎨', label: 'ぬる' },
       { id: 'eyedropper', icon: '💧', label: 'コピー' },
       { id: 'stamp', icon: '🏗️', label: 'はんこ' },
+      { id: 'house', icon: '🏡', label: 'おうち', extraClass: 'btn-house' },
       { id: 'dynamite', icon: '💣', label: 'ドカーン', extraClass: 'btn-boom' },
       { id: 'play', icon: '🚶', label: 'あそぶ！', extraClass: 'btn-play' },
     ];
@@ -511,6 +544,12 @@ export class GameHUD {
     isSmashed: boolean;
     customStamps: StampDef[];
     completedMissionCount: number;
+    houseConfig: HouseConfig | null;
+    houseTab: HouseTab;
+    houseCutawayOpen: boolean;
+    houseRelocating: boolean;
+    houseFurnitureAction: HouseFurnitureAction;
+    houseFurniturePartId: string;
   }) {
     const toolChanged = this.currentTool !== state.tool;
     const smashedChanged = this.isSmashed !== state.isSmashed;
@@ -521,6 +560,15 @@ export class GameHUD {
     const stampChanged =
       this.currentStampId !== state.stampId ||
       this.customStamps.length !== state.customStamps.length;
+    const prevHouseJson = this.houseConfig ? JSON.stringify(this.houseConfig) : '';
+    const nextHouseJson = state.houseConfig ? JSON.stringify(state.houseConfig) : '';
+    const houseChanged =
+      prevHouseJson !== nextHouseJson ||
+      this.houseTab !== state.houseTab ||
+      this.houseCutawayOpen !== state.houseCutawayOpen ||
+      this.houseRelocating !== state.houseRelocating ||
+      this.houseFurnitureAction !== state.houseFurnitureAction ||
+      this.houseFurniturePartId !== state.houseFurniturePartId;
 
     this.currentTool = state.tool;
     this.currentPartId = state.partId;
@@ -534,6 +582,12 @@ export class GameHUD {
     this.playCamera = state.playCamera;
     this.isSmashed = state.isSmashed;
     this.customStamps = state.customStamps;
+    this.houseConfig = state.houseConfig ? { ...state.houseConfig } : null;
+    this.houseTab = state.houseTab;
+    this.houseCutawayOpen = state.houseCutawayOpen;
+    this.houseRelocating = state.houseRelocating;
+    this.houseFurnitureAction = state.houseFurnitureAction;
+    this.houseFurniturePartId = state.houseFurniturePartId;
 
     // Auto-switch category if part was picked by eyedropper
     if (partChanged) {
@@ -548,7 +602,15 @@ export class GameHUD {
 
     this.syncTopBarState();
 
-    if (toolChanged || smashedChanged || playChanged || partChanged || colorChanged || stampChanged) {
+    if (
+      toolChanged ||
+      smashedChanged ||
+      playChanged ||
+      partChanged ||
+      colorChanged ||
+      stampChanged ||
+      houseChanged
+    ) {
       this.renderDock();
     }
 
@@ -564,12 +626,23 @@ export class GameHUD {
     this.timeBtn.textContent = `${tInfo.icon} ${tInfo.label}`;
     this.muteBtn.textContent = this.muted ? '🔇' : '🔊';
 
+    const houseHint = this.houseRelocating
+      ? 'おうちを たてたい ひろいばしょを クリック（タップ）してね！'
+      : this.houseTab === 'furniture'
+        ? this.houseFurnitureAction === 'place'
+          ? 'やねが あいた おへやを クリックして かぐを おこう！ R: かいてん ／ みぎドラッグ: ぐるぐる'
+          : this.houseFurnitureAction === 'paint'
+            ? 'いろを えらんで かぐや かべを クリックすると ぬりかえられるよ！'
+            : 'かたづけたい かぐを クリックすると けせるよ！（↩️でもどせるよ）'
+        : 'やね・かべ・ゆか・もようがえセットを ワンタップで カスタマイズ！ みぎドラッグで ぐるぐるみまわそう';
+
     const hints: Record<ToolMode, string> = {
       build: 'ひだりクリック: おく ／ みぎドラッグ: ぐるぐるまわす ／ WASD: いどう ／ R: かいてん',
       delete: 'けしたい ブロックを クリック！（もどすボタンで いつでも 復活できるよ）',
       paint: 'したの パレットで いろを えらんで ブロックを クリック！',
       eyedropper: 'コピーしたい ブロックを クリックすると かたちと いろを まねできるよ！',
       stamp: 'おきばしょを クリックすると たてものや くるまが ポンッと できるよ！ R: かいてん',
+      house: houseHint,
       dynamite: 'クリックした ばしょが ドカーン！と とびちるよ！「もとにもどす」で きれいに復活！',
       play: 'WASD/やじるし: うごく ／ スペース: ジャンプ・クラクション ／ ドラッグ: みまわす ／ V: してん',
     };
@@ -718,6 +791,12 @@ export class GameHUD {
       return;
     }
 
+    // Special Mode: My House Customizer (Exterior / Interior / Furniture!)
+    if (this.currentTool === 'house') {
+      this.renderHouseDock();
+      return;
+    }
+
     // Standard Builder / Paint / Delete / Eyedropper Dock
     // 1) Color Swatch Bar (always handy for build & paint)
     if (this.currentTool === 'build' || this.currentTool === 'paint') {
@@ -809,6 +888,319 @@ export class GameHUD {
 
       this.dockContainer.append(partPanel);
     }
+  }
+
+  private renderHouseDock() {
+    const cfg = this.houseConfig;
+
+    // Case 1: No My House yet -> inviting quick-build banner!
+    if (!cfg) {
+      const panel = this.el('div', 'dock-panel');
+      const banner = this.el('div', 'mode-banner');
+      const left = this.el('div', 'mode-banner-info');
+      left.append(
+        this.el('div', 'mode-banner-text', '🏡 マイハウスを たてよう！'),
+        this.el(
+          'div',
+          'mode-banner-sub',
+          this.houseRelocating
+            ? 'おうちを たてたい じめんを クリック（タップ）してね！'
+            : 'やね・かべ・ゆか・かぐを じゆうに カスタマイズして、なかに入って あそべるよ！'
+        )
+      );
+      const right = this.el('div', 'slot-actions mode-banner-actions');
+      const buildHereBtn = this.el('button', 'btn btn-house', '🏡 ここに たてる！');
+      buildHereBtn.type = 'button';
+      buildHereBtn.addEventListener('click', () => this.cb.onHouseCreateHere());
+
+      const pickSpotBtn = this.el(
+        'button',
+        `btn ${this.houseRelocating ? 'btn-toggle-on' : ''}`,
+        this.houseRelocating ? '✖ ばしょえらび やめる' : '📍 すきなばしょに たてる'
+      );
+      pickSpotBtn.type = 'button';
+      pickSpotBtn.addEventListener('click', () => this.cb.onHouseToggleRelocate());
+
+      right.append(buildHereBtn, pickSpotBtn);
+      banner.append(left, right);
+      panel.append(banner);
+      this.dockContainer.append(panel);
+      return;
+    }
+
+    // Case 2: Furniture tab gets its own compact Color + Action bar above the panel
+    if (this.houseTab === 'furniture' && !this.dockCollapsed) {
+      const colorPanel = this.el('div', 'dock-panel color-dock-panel');
+      const colorBar = this.el('div', 'color-bar house-furn-bar');
+
+      const actionWrap = this.el('div', 'house-furn-actions');
+      const actions: Array<{ id: HouseFurnitureAction; label: string; extra?: string }> = [
+        { id: 'place', label: '＋おく' },
+        { id: 'paint', label: '🎨ぬる' },
+        { id: 'delete', label: '🔨けす', extra: 'btn-danger' },
+      ];
+      for (const act of actions) {
+        const b = this.el(
+          'button',
+          `btn btn-small ${act.extra ?? ''} ${this.houseFurnitureAction === act.id ? 'active' : ''}`.trim(),
+          act.label
+        );
+        b.type = 'button';
+        b.addEventListener('click', () => this.cb.onHouseFurnitureActionChange(act.id));
+        actionWrap.append(b);
+      }
+      colorBar.append(actionWrap);
+
+      if (this.houseFurnitureAction !== 'delete') {
+        const activeCol = getColorDef(this.currentColorId);
+        colorBar.append(this.el('span', 'selected-color-name', `🎨 ${activeCol.name}`));
+        for (const c of COLORS) {
+          const sw = this.el(
+            'button',
+            `color-swatch kind-${c.kind} ${c.id === this.currentColorId ? 'active' : ''}`
+          );
+          sw.type = 'button';
+          sw.style.backgroundColor = c.hex;
+          sw.style.color = c.hex;
+          sw.title = c.name;
+          sw.setAttribute('aria-label', c.name);
+          sw.addEventListener('click', () => this.cb.onSelectColor(c.id));
+          colorBar.append(sw);
+        }
+      }
+      colorPanel.append(colorBar);
+      this.dockContainer.append(colorPanel);
+    }
+
+    // Main House Customizer Panel
+    const panel = this.el('div', 'dock-panel house-dock-panel');
+    const headerRow = this.el('div', 'dock-header-row house-header-row');
+
+    // Tabs: Exterior / Interior / Furniture
+    const tabs = this.el('div', 'category-tabs house-tabs');
+    const houseTabs: Array<{ id: HouseTab; label: string }> = [
+      { id: 'exterior', label: '🏠 がいそう' },
+      { id: 'interior', label: '🎨 おへや' },
+      { id: 'furniture', label: '🛋️ かぐ' },
+    ];
+    for (const ht of houseTabs) {
+      const tab = this.el(
+        'button',
+        `cat-tab house-tab ${this.houseTab === ht.id ? 'active' : ''}`,
+        ht.label
+      );
+      tab.type = 'button';
+      tab.addEventListener('click', () => {
+        this.dockCollapsed = false;
+        this.cb.onHouseTabChange(ht.id);
+      });
+      tabs.append(tab);
+    }
+
+    // Quick Action buttons: Cutaway Roof Toggle + Enter House + Collapse
+    const rightBtns = this.el('div', 'slot-actions house-header-actions');
+
+    const roofBtn = this.el(
+      'button',
+      `btn btn-small ${this.houseCutawayOpen ? 'btn-toggle-on' : ''}`,
+      this.houseCutawayOpen ? '🏠 やねをとじる' : '👀 やねをひらく'
+    );
+    roofBtn.type = 'button';
+    roofBtn.title = 'やねを ひらいて なかを みる';
+    roofBtn.addEventListener('click', () => this.cb.onHouseToggleCutaway());
+
+    const enterBtn = this.el('button', 'btn btn-small btn-play', '🚪 なかへ');
+    enterBtn.type = 'button';
+    enterBtn.title = 'あそぶモードで おうちの げんかんへ！';
+    enterBtn.addEventListener('click', () => this.cb.onHouseEnterPlay());
+
+    const collapseBtn = this.el('button', 'btn btn-small dock-collapse-btn');
+    collapseBtn.type = 'button';
+    collapseBtn.append(
+      this.el(
+        'span',
+        'collapse-label-desktop',
+        this.dockCollapsed ? '▲ ひらく' : '▼ しまっておく'
+      ),
+      this.el('span', 'collapse-label-mobile', this.dockCollapsed ? '▲' : '▼')
+    );
+    collapseBtn.addEventListener('click', () => {
+      this.dockCollapsed = !this.dockCollapsed;
+      this.renderDock();
+    });
+
+    rightBtns.append(roofBtn, enterBtn, collapseBtn);
+    headerRow.append(tabs, rightBtns);
+    panel.append(headerRow);
+
+    if (this.dockCollapsed) {
+      this.dockContainer.append(panel);
+      return;
+    }
+
+    const makeSwatchStrip = (
+      label: string,
+      colorIds: readonly string[],
+      activeId: string,
+      onPick: (id: string) => void
+    ): HTMLElement => {
+      const group = this.el('div', 'house-swatch-group');
+      group.append(this.el('span', 'house-row-label', label));
+      for (const cid of colorIds) {
+        const c = getColorDef(cid);
+        const sw = this.el(
+          'button',
+          `color-swatch house-mini-swatch kind-${c.kind} ${cid === activeId ? 'active' : ''}`
+        );
+        sw.type = 'button';
+        sw.style.backgroundColor = c.hex;
+        sw.style.color = c.hex;
+        sw.title = c.name;
+        sw.setAttribute('aria-label', `${label} ${c.name}`);
+        sw.addEventListener('click', () => onPick(cid));
+        group.append(sw);
+      }
+      return group;
+    };
+
+    if (this.houseTab === 'exterior') {
+      const body = this.el('div', 'house-controls-body');
+
+      // Row 1: Size + Roof Shape + Yard + Relocate + Focus
+      const row1 = this.el('div', 'house-option-row');
+
+      row1.append(this.el('span', 'house-row-label', 'おおきさ'));
+      for (const sizeId of ['cozy', 'wide', 'mansion'] as HouseSize[]) {
+        const spec = HOUSE_SIZE_SPECS[sizeId];
+        const b = this.el(
+          'button',
+          `house-chip ${cfg.size === sizeId ? 'active' : ''}`,
+          `${spec.emoji} ${spec.label}`
+        );
+        b.type = 'button';
+        b.title = spec.desc;
+        b.addEventListener('click', () => this.cb.onHouseUpdateConfig({ size: sizeId }));
+        row1.append(b);
+      }
+
+      row1.append(this.el('span', 'house-row-sep'));
+      row1.append(this.el('span', 'house-row-label', 'やね'));
+      for (const rs of HOUSE_ROOF_STYLES) {
+        const b = this.el(
+          'button',
+          `house-chip ${cfg.roofStyle === rs.id ? 'active' : ''}`,
+          `${rs.emoji} ${rs.label}`
+        );
+        b.type = 'button';
+        b.title = rs.desc ?? rs.label;
+        b.addEventListener('click', () => this.cb.onHouseUpdateConfig({ roofStyle: rs.id }));
+        row1.append(b);
+      }
+
+      row1.append(this.el('span', 'house-row-sep'));
+      const yardBtn = this.el(
+        'button',
+        `house-chip ${cfg.hasYard ? 'active' : ''}`,
+        cfg.hasYard ? '🌻 おにわ ON' : '🌻 おにわ OFF'
+      );
+      yardBtn.type = 'button';
+      yardBtn.addEventListener('click', () => this.cb.onHouseUpdateConfig({ hasYard: !cfg.hasYard }));
+      row1.append(yardBtn);
+
+      const moveBtn = this.el(
+        'button',
+        `house-chip ${this.houseRelocating ? 'active-warn' : ''}`,
+        this.houseRelocating ? '📍 ばしょをクリック' : '📍 ひっこす'
+      );
+      moveBtn.type = 'button';
+      moveBtn.title = 'すきなばしょを クリックして おうちを ひっこす';
+      moveBtn.addEventListener('click', () => this.cb.onHouseToggleRelocate());
+      row1.append(moveBtn);
+
+      const focusBtn = this.el('button', 'house-chip', '🎯 みる');
+      focusBtn.type = 'button';
+      focusBtn.title = 'おうちへ カメラを むける';
+      focusBtn.addEventListener('click', () => this.cb.onHouseFocusCamera());
+      row1.append(focusBtn);
+
+      body.append(row1);
+
+      // Row 2: Roof Color + Wall Color + Door Color
+      const row2 = this.el('div', 'house-color-row');
+      row2.append(
+        makeSwatchStrip('やねいろ', HOUSE_ROOF_COLORS, cfg.roofColor, (id) =>
+          this.cb.onHouseUpdateConfig({ roofColor: id })
+        ),
+        makeSwatchStrip('かべいろ', HOUSE_WALL_COLORS, cfg.wallColor, (id) =>
+          this.cb.onHouseUpdateConfig({ wallColor: id })
+        ),
+        makeSwatchStrip('ドア', HOUSE_DOOR_COLORS, cfg.doorColor, (id) =>
+          this.cb.onHouseUpdateConfig({ doorColor: id })
+        )
+      );
+      body.append(row2);
+
+      panel.append(body);
+    } else if (this.houseTab === 'interior') {
+      const body = this.el('div', 'house-controls-body');
+
+      // Row 1: Floor Pattern + Accent Wallpaper
+      const row1 = this.el('div', 'house-option-row');
+      row1.append(this.el('span', 'house-row-label', 'ゆか'));
+      for (const fl of HOUSE_FLOOR_STYLES) {
+        const b = this.el(
+          'button',
+          `house-chip ${cfg.floorStyle === fl.id ? 'active' : ''}`,
+          `${fl.emoji} ${fl.label}`
+        );
+        b.type = 'button';
+        b.addEventListener('click', () => this.cb.onHouseUpdateConfig({ floorStyle: fl.id }));
+        row1.append(b);
+      }
+      row1.append(this.el('span', 'house-row-sep'));
+      row1.append(
+        makeSwatchStrip('かべがみ', HOUSE_INNER_WALL_COLORS, cfg.innerWallColor, (id) =>
+          this.cb.onHouseUpdateConfig({ innerWallColor: id })
+        )
+      );
+      body.append(row1);
+
+      // Row 2: One-Tap Room Presets
+      const row2 = this.el('div', 'house-option-row');
+      row2.append(this.el('span', 'house-row-label', 'おへやセット'));
+      for (const rp of HOUSE_ROOM_PRESETS) {
+        const b = this.el('button', 'house-chip house-preset-chip', `${rp.emoji} ${rp.label}`);
+        b.type = 'button';
+        b.title = rp.desc ?? rp.label;
+        b.addEventListener('click', () => this.cb.onHouseApplyRoomPreset(rp.id));
+        row2.append(b);
+      }
+      body.append(row2);
+
+      panel.append(body);
+    } else {
+      // Tab 3: Furniture 3D Thumbnail Strip (all 16 furniture parts!)
+      const strip = this.el('div', 'parts-strip');
+      const furnitureParts = PARTS.filter((p) => p.category === 'furniture');
+      for (const part of furnitureParts) {
+        const card = this.el(
+          'button',
+          `part-card ${part.id === this.houseFurniturePartId && this.houseFurnitureAction === 'place' ? 'active' : ''}`
+        );
+        card.type = 'button';
+        card.title = `${part.name} (${part.sx}×${part.sz})`;
+        const img = this.el('img');
+        img.src = this.thumbnails.get(part.id) ?? '';
+        img.alt = part.name;
+        const lbl = this.el('span', 'part-card-label', part.name);
+        card.append(img, lbl);
+        card.addEventListener('click', () => this.cb.onHouseSelectFurniture(part.id));
+        strip.append(card);
+      }
+      panel.append(strip);
+    }
+
+    this.dockContainer.append(panel);
   }
 
   public showToast(message: string, isMission = false) {
@@ -1122,6 +1514,10 @@ export class GameHUD {
       [
         '🚶 あそぶ・ドライブ',
         '「あそぶ！」で ブロックにんぎょうや くるまに なって ぼうけん！PCは WASD＋スペース、スマホ・タブレットは ひだりパッドで うごいて みぎボタンで ジャンプ／クラクション！',
+      ],
+      [
+        '🏡 おうちづくり・もようがえ',
+        '「おうち」で やね・かべ・ゆか・おおきさを ワンタップ変更！「やねをひらく」で おへやの中を 見ながら ベッドや ソファ・ピアノなどの かぐを じゆうに おけます。ドアは そのまま 歩いて はいれるよ！',
       ],
       [
         '💣 ドカーン＆まきもどし',

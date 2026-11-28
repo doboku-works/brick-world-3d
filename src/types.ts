@@ -12,6 +12,7 @@ export type PartCategory =
   | 'slope'
   | 'round'
   | 'house'
+  | 'furniture'
   | 'vehicle'
   | 'nature'
   | 'character';
@@ -24,8 +25,31 @@ export type ToolMode =
   | 'paint'
   | 'eyedropper'
   | 'stamp'
+  | 'house'
   | 'dynamite'
   | 'play';
+
+export type HouseSize = 'cozy' | 'wide' | 'mansion';
+export type HouseRoofStyle = 'gable' | 'hip' | 'modern' | 'castle';
+export type HouseFloorStyle = 'wood' | 'checker' | 'tatami' | 'pastel' | 'stone';
+export type HouseRoomPreset = 'none' | 'living' | 'bedroom' | 'cafe' | 'gaming';
+
+export interface HouseConfig {
+  /** World grid origin (X, Z) of the house outer footprint */
+  originX: number;
+  originZ: number;
+  /** Facing rotation (0 = front door faces +Z) */
+  rot: Rotation;
+  size: HouseSize;
+  roofStyle: HouseRoofStyle;
+  roofColor: string;
+  wallColor: string;
+  trimColor: string;
+  doorColor: string;
+  floorStyle: HouseFloorStyle;
+  innerWallColor: string;
+  hasYard: boolean;
+}
 
 export type PlayVehicleMode = 'walk' | 'car';
 export type PlayCameraMode = 'third' | 'first';
@@ -55,6 +79,8 @@ export interface PartDef {
   hasTopStuds: boolean;
   /** Whether this part always glows (e.g., lamp / street light) */
   alwaysGlow?: boolean;
+  /** Whether walking avatars can pass through this part (e.g., doorway / arch) */
+  passable?: boolean;
   /** Default preview color id */
   previewColorId?: string;
 }
@@ -94,6 +120,7 @@ export interface WorldSaveData {
   timeOfDay: TimeOfDay;
   savedAt: number;
   bricks: Array<[string, string, number, number, number, Rotation]>;
+  house?: HouseConfig | null;
 }
 
 export interface RayHit {
@@ -126,6 +153,7 @@ export interface MissionContext {
   usedCar: boolean;
   usedDynamite: boolean;
   usedStamp: boolean;
+  usedHouseCustom: boolean;
 }
 
 export function getRotatedSize(

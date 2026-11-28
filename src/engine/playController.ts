@@ -418,6 +418,66 @@ export class PlayController {
     this.camera.lookAt(this.position.x, lookY, this.position.z);
   }
 
+  /** Spawns directly at a chosen spot & view angle (e.g., right outside My House front door!) */
+  public enterAt(
+    x: number,
+    z: number,
+    heading: number,
+    camYaw: number,
+    camPitch: number,
+    vehicle: PlayVehicleMode = 'walk',
+    cameraMode?: PlayCameraMode
+  ) {
+    this.active = true;
+    this.vehicleMode = vehicle;
+    if (cameraMode) this.cameraMode = cameraMode;
+    this.keys.clear();
+    this.virtualForward = 0;
+    this.virtualRight = 0;
+    this.isDraggingLook = false;
+    this.lookPointerId = null;
+
+    const cx = THREE.MathUtils.clamp(x, 2, WORLD_SIZE - 2);
+    const cz = THREE.MathUtils.clamp(z, 2, WORLD_SIZE - 2);
+    const floorY = this.world.getSupportHeightAt(cx, cz, 2.0, 2.0);
+
+    this.position.set(cx, floorY + 0.04, cz);
+    this.velocity.set(0, 0, 0);
+    this.onGround = true;
+    this.heading = heading;
+    this.camYaw = camYaw;
+    this.camPitch = camPitch;
+
+    this.syncAvatarVisibility();
+    this.playerRoot.visible = true;
+    this.playerRoot.position.copy(this.position);
+    this.playerRoot.rotation.y = this.heading;
+
+    if (this.cameraMode === 'first') {
+      const eyeH = vehicle === 'car' ? 1.85 : 2.05;
+      const eyePos = new THREE.Vector3(this.position.x, this.position.y + eyeH, this.position.z);
+      const lookDir = new THREE.Vector3(
+        -Math.sin(this.camYaw) * Math.cos(this.camPitch),
+        -Math.sin(this.camPitch),
+        -Math.cos(this.camYaw) * Math.cos(this.camPitch)
+      );
+      this.camera.position.copy(eyePos);
+      this.camera.lookAt(eyePos.clone().add(lookDir));
+    } else {
+      const isCar = vehicle === 'car';
+      const dist = isCar ? 11.5 : 8.5;
+      const lookY = this.position.y + (isCar ? 1.6 : 1.9);
+      const horiz = Math.cos(this.camPitch) * dist;
+      const vert = Math.sin(this.camPitch) * dist;
+      this.camera.position.set(
+        this.position.x + Math.sin(this.camYaw) * horiz,
+        Math.max(1.5, lookY + vert),
+        this.position.z + Math.cos(this.camYaw) * horiz
+      );
+      this.camera.lookAt(this.position.x, lookY, this.position.z);
+    }
+  }
+
   public exit() {
     this.active = false;
     this.keys.clear();

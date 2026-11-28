@@ -1,4 +1,5 @@
 import type { MissionDef } from '../types';
+import { getPartDef } from './parts';
 
 export const MISSIONS: MissionDef[] = [
   {
@@ -64,5 +65,20 @@ export const MISSIONS: MissionDef[] = [
     description: 'ブロックを 200こ いじょう あつめて おおきなまちを つくろう！',
     icon: '👑',
     check: (ctx) => ctx.bricks.length >= 200,
+  },
+  {
+    id: 'my_house_custom',
+    title: 'マイハウス・リフォーム',
+    description: '「おうち」モードで やねや おへやを カスタマイズしてみよう！',
+    icon: '🏡',
+    check: (ctx) => ctx.usedHouseCustom,
+  },
+  {
+    id: 'cozy_interior',
+    title: 'すてきな おへやづくり',
+    description: '「かぐ」パーツを 5こ いじょう おいて もようがえしよう！',
+    icon: '🛋️',
+    check: (ctx) =>
+      ctx.bricks.filter((b) => getPartDef(b.partId).category === 'furniture').length >= 5,
   },
 ];

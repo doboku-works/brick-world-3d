@@ -1,6 +1,11 @@
 import { getPartDef } from './parts';
 import { getRotatedSize, rotateLocalCell } from '../types';
 import type { Rotation, StampBrick, StampDef } from '../types';
+import {
+  buildHouseShellBricks,
+  buildRoomPresetFurniture,
+  createDefaultHouseConfig,
+} from '../engine/houseManager';
 
 /**
  * Helper builder that guarantees zero overlapping bricks inside every stamp!
@@ -65,6 +70,10 @@ class StampBuilder {
       dy: b.dy - minY,
       dz: b.dz - minZ,
     }));
+  }
+
+  buildRaw(): StampBrick[] {
+    return this.bricks.slice();
   }
 }
 
@@ -575,12 +584,19 @@ export function buildStarterWorldBricks(): StampBrick[] {
     }
   };
 
-  // Center around (64, 64) of the huge 128x128 baseplate
-  placeStamp('stamp_house', 54, 0, 52);
+  // Center customizable My House + cozy living room around (58, 55) of the 128x128 baseplate
+  const defaultHouse = createDefaultHouseConfig();
+  for (const hb of buildHouseShellBricks(defaultHouse)) {
+    b.add(hb.partId, hb.colorId, hb.x, hb.y, hb.z, hb.rot);
+  }
+  for (const fb of buildRoomPresetFurniture(defaultHouse, 'living')) {
+    b.add(fb.partId, fb.colorId, fb.x, fb.y, fb.z, fb.rot);
+  }
+
   placeStamp('stamp_sportscar', 66, 0, 57);
   placeStamp('stamp_bigtree', 45, 0, 53);
 
-  // Welcoming details around the house
+  // Welcoming details around the house (clear of cozy, wide & mansion footprints!)
   b.add('tree_2x2', 'green', 72, 0, 52, 0);
   b.add('tree_2x2', 'pink', 48, 0, 62, 0); // Cute cherry blossom tree!
   b.add('streetlight', 'dark_gray', 63, 0, 63, 0);
@@ -593,9 +609,5 @@ export function buildStarterWorldBricks(): StampBrick[] {
   b.add('fence_1x4', 'white', 50, 0, 64, 1);
   b.add('fence_1x4', 'white', 66, 0, 66, 1);
 
-  return b.build().map((sb) => ({
-    ...sb,
-    dx: sb.dx + 45,
-    dz: sb.dz + 52,
-  }));
+  return b.buildRaw();
 }

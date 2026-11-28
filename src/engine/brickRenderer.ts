@@ -101,10 +101,14 @@ export class BrickRenderer {
   // Hover highlight (for delete / paint / eyedropper)
   private hoverOutline: THREE.LineSegments;
 
-  // Dynamic point lights for glowing lamps & streetlights at night/sunset!
+  // Dynamic point lights for glowing lamps & streetlights at night/sunset (and cozy indoors!)
   private glowLightPool: THREE.PointLight[] = [];
   private glowSources = new Map<number, { pos: THREE.Vector3; color: THREE.Color }>();
   private currentTimeOfDay: TimeOfDay = 'day';
+  private indoorLightBoost = false;
+
+  // Temporarily hidden bricks (e.g., roof cutaway for interior decorating)
+  private hiddenBrickIds = new Set<number>();
 
   // Dynamite physics smash state!
   private physicsBodies: PhysicsBody[] = [];
@@ -303,10 +307,36 @@ export class BrickRenderer {
     this.fixedMaterials.glow_cyan.emissiveIntensity = isNight ? 2.6 : isSunset ? 1.5 : 0.95;
   }
 
+  public setIndoorLightBoost(enabled: boolean) {
+    this.indoorLightBoost = enabled;
+  }
+
+  public setHiddenBricks(ids: ReadonlySet<number>) {
+    // Restore previously hidden bricks that are no longer hidden
+    for (const prevId of this.hiddenBrickIds) {
+      if (!ids.has(prevId)) {
+        const rec = this.records.get(prevId);
+        if (rec) {
+          this.setRecordTransform(rec, rec.basePos, rec.baseQuat, 1, 1, 1);
+        }
+      }
+    }
+
+    const nextHidden = new Set<number>(ids);
+    for (const id of nextHidden) {
+      this.bounceAnims.delete(id);
+      const rec = this.records.get(id);
+      if (rec) {
+        this.setRecordTransform(rec, rec.basePos, rec.baseQuat, 0, 0, 0);
+      }
+    }
+    this.hiddenBrickIds = nextHidden;
+  }
+
   public syncGlowLights(focusPos: THREE.Vector3) {
     const isNight = this.currentTimeOfDay === 'night';
     const isSunset = this.currentTimeOfDay === 'sunset';
-    if (!isNight && !isSunset) {
+    if (!isNight && !isSunset && !this.indoorLightBoost) {
       for (const pl of this.glowLightPool) {
         pl.visible = false;
         pl.intensity = 0;
@@ -314,12 +344,16 @@ export class BrickRenderer {
       return;
     }
 
-    const candidates = Array.from(this.glowSources.values());
+    const candidates: Array<{ pos: THREE.Vector3; color: THREE.Color }> = [];
+    for (const [brickId, src] of this.glowSources) {
+      if (this.hiddenBrickIds.has(brickId)) continue;
+      candidates.push(src);
+    }
     candidates.sort(
       (a, b) => a.pos.distanceToSquared(focusPos) - b.pos.distanceToSquared(focusPos)
     );
-    const intensity = isNight ? 18 : 7.5;
-    const dist = isNight ? 20 : 14;
+    const intensity = isNight ? 18 : isSunset ? 7.5 : 6.5;
+    const dist = isNight ? 20 : isSunset ? 14 : 12;
 
     for (let i = 0; i < this.glowLightPool.length; i++) {
       const pl = this.glowLightPool[i];
@@ -479,15 +513,27 @@ export class BrickRenderer {
       refs.push({ poolKey, index: idx });
     }
 
-    this.records.set(brick.id, { brick, refs, basePos: pos, baseQuat: quat });
+    const rec: BrickRenderRecord = { brick, refs, basePos: pos, baseQuat: quat };
+    this.records.set(brick.id, rec);
 
     if (def.alwaysGlow || colDef.kind === 'glow') {
       const lightPos = pos.clone();
       lightPos.y += def.id === 'streetlight' ? def.sy * PLATE_HEIGHT - 0.45 : def.sy * PLATE_HEIGHT * 0.65;
-      const lightCol = new THREE.Color(
-        def.id === 'streetlight' ? '#ffd97d' : colDef.emissive ?? colDef.hex
-      );
+      const warmHex =
+        def.id === 'streetlight'
+          ? '#ffd97d'
+          : def.id === 'fireplace_2x3'
+            ? '#ff9e44'
+            : def.id === 'table_lamp_1x1'
+              ? '#ffe29a'
+              : colDef.emissive ?? colDef.hex;
+      const lightCol = new THREE.Color(warmHex);
       this.glowSources.set(brick.id, { pos: lightPos, color: lightCol });
+    }
+
+    if (this.hiddenBrickIds.has(brick.id)) {
+      this.setRecordTransform(rec, pos, quat, 0, 0, 0);
+      return;
     }
 
     if (animate) {
@@ -553,6 +599,7 @@ export class BrickRenderer {
   }
 
   public rebuildAll(bricks: BrickData[]) {
+    this.hiddenBrickIds.clear();
     this.cancelSmashImmediate();
     for (const pool of this.pools.values()) {
       pool.count = 0;
@@ -805,6 +852,7 @@ export class BrickRenderer {
     let affected = 0;
 
     for (const [id, rec] of this.records) {
+      if (this.hiddenBrickIds.has(id)) continue;
       const def = getPartDef(rec.brick.partId);
       const halfH = def.sy * PLATE_HEIGHT * 0.5;
       const existing = existingIds.has(id)
@@ -871,12 +919,22 @@ export class BrickRenderer {
       for (const body of this.physicsBodies) {
         const rec = this.records.get(body.brickId);
         if (rec) {
-          this.setRecordTransform(rec, rec.basePos, rec.baseQuat, 1, 1, 1);
+          if (this.hiddenBrickIds.has(body.brickId)) {
+            this.setRecordTransform(rec, rec.basePos, rec.baseQuat, 0, 0, 0);
+          } else {
+            this.setRecordTransform(rec, rec.basePos, rec.baseQuat, 1, 1, 1);
+          }
         }
       }
     }
     this.physicsBodies.length = 0;
     this.physicsState = 'idle';
+    for (const id of this.hiddenBrickIds) {
+      const rec = this.records.get(id);
+      if (rec) {
+        this.setRecordTransform(rec, rec.basePos, rec.baseQuat, 0, 0, 0);
+      }
+    }
   }
 
   // ==================== Per-Frame Animation Update ====================
@@ -919,6 +977,7 @@ export class BrickRenderer {
     if (this.physicsState === 'smashed') {
       const gravity = -30;
       for (const body of this.physicsBodies) {
+        if (this.hiddenBrickIds.has(body.brickId)) continue;
         const rec = this.records.get(body.brickId);
         if (!rec) continue;
 
@@ -954,6 +1013,7 @@ export class BrickRenderer {
       // Smooth cubic ease-out back into place
       const ease = 1 - Math.pow(1 - t, 3);
       for (const body of this.physicsBodies) {
+        if (this.hiddenBrickIds.has(body.brickId)) continue;
         const rec = this.records.get(body.brickId);
         if (!rec) continue;
         const p = new THREE.Vector3().lerpVectors(body.pos, body.startPos, ease);
